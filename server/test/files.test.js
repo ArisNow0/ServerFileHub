@@ -41,6 +41,15 @@ test('list returns root, sorts folders first, and handles empty directories', as
   assert.deepEqual(response.body.items.map((item) => item.name), [
     'a-folder', 'empty', 'z-folder', 'a.txt', 'b.txt'
   ]);
+  const listedFolder = response.body.items.find((item) => item.name === 'a-folder');
+  assert.equal(listedFolder.type, 'directory');
+  assert.equal(listedFolder.size, null);
+  assert.equal(typeof listedFolder.modifiedAt, 'string');
+  const listedFile = response.body.items.find((item) => item.name === 'a.txt');
+  assert.equal(listedFile.type, 'file');
+  assert.equal(listedFile.size, 1);
+  assert.equal(typeof listedFile.modifiedAt, 'string');
+  assert.equal(listedFile.extension, '.txt');
 
   const empty = await request(app).get('/api/files/list?path=/empty').set('Authorization', auth()).expect(200);
   assert.deepEqual(empty.body.items, []);

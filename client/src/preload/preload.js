@@ -33,5 +33,29 @@ contextBridge.exposeInMainWorld('serverFileHub', {
   },
   connectSaved(id) {
     return ipcRenderer.invoke('connections:connect-saved', id);
+  },
+  listFiles(directoryPath) {
+    return ipcRenderer.invoke('files:list', directoryPath);
+  },
+  createDirectory(directoryPath, name) {
+    return ipcRenderer.invoke('files:create-directory', { directoryPath, name });
+  },
+  createFile(directoryPath, name) {
+    return ipcRenderer.invoke('files:create-file', { directoryPath, name });
+  },
+  renameFile(filePath, newName) {
+    return ipcRenderer.invoke('files:rename', { filePath, newName });
+  },
+  deleteFiles(items) {
+    return ipcRenderer.invoke('files:delete', items);
+  },
+  copyFiles(sourcePaths, destinationDirectory) {
+    return ipcRenderer.invoke('files:copy', { sourcePaths, destinationDirectory });
+  },
+  moveFiles(sourcePaths, destinationDirectory) {
+    return ipcRenderer.invoke('files:move', { sourcePaths, destinationDirectory });
+  },
+  copyFilePath(filePath) {
+    return ipcRenderer.invoke('files:copy-path', filePath);
   }
 });

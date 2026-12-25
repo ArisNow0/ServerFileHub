@@ -224,17 +224,11 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
 
       <!-- Workspace Area -->
       <main class="flex-1 flex flex-col min-w-0 bg-dark-surface">
-        <div class="px-gutter-xl py-gutter-xs border-b border-warning/40 bg-dark-surface-container text-warning font-body text-body-sm">Demo interface — files below are sample data; no server file operations are performed.</div>
+        <div class="px-gutter-xl py-gutter-xs border-b border-warning/40 bg-dark-surface-container text-warning font-body text-body-sm">Live server directory browsing and file operations. Upload and download are not available in this stage.</div>
         <!-- Top Toolbar -->
         <div class="h-14 px-gutter-xl border-b border-dark-outline-variant flex items-center justify-between gap-gutter-lg shrink-0">
           <!-- Breadcrumbs -->
-          <nav aria-label="Breadcrumb" class="flex items-center gap-gutter-sm min-w-0">
-            <button type="button" data-action="navigate-path" data-path="/var" data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant hover:text-dark-on-surface">var</button>
-            <span class="text-dark-outline">/</span>
-            <button type="button" data-action="navigate-path" data-path="/var/www" data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant hover:text-dark-on-surface">www</button>
-            <span class="text-dark-outline">/</span>
-            <span id="current-folder-crumb" data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface">serverfilehub</span>
-          </nav>
+          <nav aria-label="Breadcrumb" class="flex items-center gap-gutter-sm min-w-0"></nav>
 
           <!-- Search + View + Primary Actions -->
           <div class="flex items-center gap-gutter-sm shrink-0">
@@ -262,6 +256,11 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
               <span data-design-text-token="label-lg">New Folder</span>
             </button>
 
+            <button type="button" data-action="new-file" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-md bg-dark-surface-container border border-dark-outline-variant text-dark-on-surface font-label text-label-lg transition-colors duration-state-change hover:bg-dark-surface-container-high">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">note_add</span>
+              <span data-design-text-token="label-lg">New File</span>
+            </button>
+
             <button type="button" data-action="upload" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" class="inline-flex items-center gap-gutter-xs px-gutter-lg py-gutter-xs rounded-md bg-accent text-on-accent font-label text-label-lg transition-colors duration-state-change hover:bg-dark-primary-container">
               <span data-design-text-token="label-lg">Upload</span>
             </button>
@@ -275,16 +274,16 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
             <table class="w-full text-left border-collapse">
               <thead>
                 <tr class="border-b border-dark-outline-variant bg-dark-surface-container">
-                  <th scope="col" class="py-gutter-sm px-gutter-lg font-label text-label-sm text-dark-on-surface-variant w-1/2">
+                  <th scope="col" data-sort-key="name" aria-sort="ascending" tabindex="0" title="Sort by name" class="py-gutter-sm px-gutter-lg font-label text-label-sm text-dark-on-surface-variant w-1/2">
                     <span data-design-text-token="label-sm">Name</span>
                   </th>
-                  <th scope="col" class="py-gutter-sm px-gutter-lg font-label text-label-sm text-dark-on-surface-variant text-right">
+                  <th scope="col" data-sort-key="size" aria-sort="none" tabindex="0" title="Sort by size" class="py-gutter-sm px-gutter-lg font-label text-label-sm text-dark-on-surface-variant text-right">
                     <span data-design-text-token="label-sm">Size</span>
                   </th>
-                  <th scope="col" class="py-gutter-sm px-gutter-lg font-label text-label-sm text-dark-on-surface-variant">
+                  <th scope="col" data-sort-key="modifiedAt" aria-sort="none" tabindex="0" title="Sort by modified date" class="py-gutter-sm px-gutter-lg font-label text-label-sm text-dark-on-surface-variant">
                     <span data-design-text-token="label-sm">Modified</span>
                   </th>
-                  <th scope="col" class="py-gutter-sm px-gutter-lg font-label text-label-sm text-dark-on-surface-variant">
+                  <th scope="col" data-sort-key="type" aria-sort="none" tabindex="0" title="Sort by type" class="py-gutter-sm px-gutter-lg font-label text-label-sm text-dark-on-surface-variant">
                     <span data-design-text-token="label-sm">Type</span>
                   </th>
                 </tr>
@@ -302,25 +301,25 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
 
           <!-- Floating Context Menu -->
           <div id="context-menu" hidden class="fixed z-50 w-48 py-gutter-xs rounded-lg bg-dark-surface-container-high border border-dark-outline-variant shadow-xl">
-            <button type="button" data-action="context" data-command="Download" class="w-full px-gutter-md py-gutter-sm text-left flex items-center gap-gutter-sm text-dark-on-surface font-body text-body-sm hover:bg-dark-surface-container-highest">
-              <span class="material-symbols-outlined text-[16px] text-dark-on-surface-variant">download</span>
-              <span data-design-text-token="body-sm">Download</span>
+            <button type="button" data-action="context" data-command="Open" class="w-full px-gutter-md py-gutter-sm text-left flex items-center gap-gutter-sm text-dark-on-surface font-body text-body-sm hover:bg-dark-surface-container-highest">
+              <span class="material-symbols-outlined text-[16px] text-dark-on-surface-variant">folder_open</span>
+              <span data-design-text-token="body-sm">Open</span>
             </button>
             <button type="button" data-action="context" data-command="Copy Path" class="w-full px-gutter-md py-gutter-sm text-left flex items-center gap-gutter-sm text-dark-on-surface font-body text-body-sm hover:bg-dark-surface-container-highest">
               <span class="material-symbols-outlined text-[16px] text-dark-on-surface-variant">content_copy</span>
               <span data-design-text-token="body-sm">Copy Path</span>
             </button>
-            <button type="button" data-action="context" data-command="Move to..." class="w-full px-gutter-md py-gutter-sm text-left flex items-center gap-gutter-sm text-dark-on-surface font-body text-body-sm hover:bg-dark-surface-container-highest">
+            <button type="button" data-action="context" data-command="Move" class="w-full px-gutter-md py-gutter-sm text-left flex items-center gap-gutter-sm text-dark-on-surface font-body text-body-sm hover:bg-dark-surface-container-highest">
               <span class="material-symbols-outlined text-[16px] text-dark-on-surface-variant">drive_file_move</span>
-              <span data-design-text-token="body-sm">Move to...</span>
+              <span data-design-text-token="body-sm">Move to…</span>
             </button>
             <button type="button" data-action="context" data-command="Rename" class="w-full px-gutter-md py-gutter-sm text-left flex items-center gap-gutter-sm text-dark-on-surface font-body text-body-sm hover:bg-dark-surface-container-highest">
               <span class="material-symbols-outlined text-[16px] text-dark-on-surface-variant">edit</span>
               <span data-design-text-token="body-sm">Rename</span>
             </button>
-            <button type="button" data-action="context" data-command="Duplicate" class="w-full px-gutter-md py-gutter-sm text-left flex items-center gap-gutter-sm text-dark-on-surface font-body text-body-sm hover:bg-dark-surface-container-highest">
+            <button type="button" data-action="context" data-command="Copy" class="w-full px-gutter-md py-gutter-sm text-left flex items-center gap-gutter-sm text-dark-on-surface font-body text-body-sm hover:bg-dark-surface-container-highest">
               <span class="material-symbols-outlined text-[16px] text-dark-on-surface-variant">file_copy</span>
-              <span data-design-text-token="body-sm">Duplicate</span>
+              <span data-design-text-token="body-sm">Copy</span>
             </button>
             <div class="my-gutter-xs border-t border-dark-outline-variant"></div>
             <button type="button" data-action="context" data-command="Delete" class="w-full px-gutter-md py-gutter-sm text-left flex items-center gap-gutter-sm text-danger font-body text-body-sm hover:bg-dark-surface-container-highest">
@@ -332,29 +331,34 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
 
         <!-- Status Footer Bar -->
         <footer class="h-8 px-gutter-xl border-t border-dark-outline-variant bg-dark-surface-container-low flex items-center justify-between text-dark-on-surface-variant">
-          <span id="status-count" data-design-text-token="body-sm" class="font-body text-body-sm tabular-nums">8 items • 1 selected (server.js)</span>
+          <span id="status-count" data-design-text-token="body-sm" class="font-body text-body-sm tabular-nums">Loading directory…</span>
           <span data-design-text-token="mono-sm" class="font-mono text-mono-sm">Right-click any row for actions • Double-click folder to open</span>
         </footer>
       </main>
     </div>
   </div>
 
-  <!-- New Folder Modal -->
-  <div id="new-folder-modal" hidden class="fixed inset-0 z-50 bg-dark-surface-container-lowest/70 flex items-center justify-center p-gutter-lg">
+  <!-- File Operation Modal -->
+  <div id="file-operation-modal" hidden class="fixed inset-0 z-50 bg-dark-surface-container-lowest/70 flex items-center justify-center p-gutter-lg">
     <div class="w-96 p-gutter-xl rounded-lg bg-dark-surface-container-high border border-dark-outline-variant shadow-2xl flex flex-col gap-gutter-lg">
       <div class="flex items-center justify-between">
-        <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-dark-on-surface">New Folder</h2>
-        <button type="button" data-action="close-folder" class="text-dark-on-surface-variant hover:text-dark-on-surface">
+        <h2 id="file-operation-title" data-design-text-token="headline-md" class="font-headline text-headline-md text-dark-on-surface">New Folder</h2>
+        <button type="button" data-action="cancel-operation" class="text-dark-on-surface-variant hover:text-dark-on-surface">
           <span class="material-symbols-outlined text-[18px]">close</span>
         </button>
       </div>
-      <label class="flex flex-col gap-gutter-xs">
-        <span data-design-text-token="label-sm" class="font-label text-label-sm text-dark-on-surface-variant">Folder name</span>
-        <input id="new-folder-input" type="text" placeholder="e.g. backups" class="w-full px-gutter-md py-gutter-sm rounded-md bg-dark-surface-container border border-dark-outline-variant text-dark-on-surface font-body text-body-md focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none">
+      <label id="file-operation-name-field" class="flex flex-col gap-gutter-xs">
+        <span id="file-operation-name-label" data-design-text-token="label-sm" class="font-label text-label-sm text-dark-on-surface-variant">Folder name</span>
+        <input id="file-operation-name" type="text" placeholder="e.g. backups" class="w-full px-gutter-md py-gutter-sm rounded-md bg-dark-surface-container border border-dark-outline-variant text-dark-on-surface font-body text-body-md focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none">
+      </label>
+      <label id="file-operation-destination-field" hidden class="flex flex-col gap-gutter-xs">
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-dark-on-surface-variant">Destination server path</span>
+        <input id="file-operation-destination" type="text" placeholder="e.g. /backups" class="w-full px-gutter-md py-gutter-sm rounded-md bg-dark-surface-container border border-dark-outline-variant text-dark-on-surface font-body text-body-md focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none">
+        <span data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">Enter a root-relative server directory path.</span>
       </label>
       <div class="flex items-center justify-end gap-gutter-sm">
-        <button type="button" data-action="close-folder" class="px-gutter-md py-gutter-xs rounded-md bg-dark-surface-container border border-dark-outline-variant text-dark-on-surface font-label text-label-lg">Cancel</button>
-        <button type="button" data-action="create-folder" class="px-gutter-lg py-gutter-xs rounded-md bg-accent text-on-accent font-label text-label-lg">Create</button>
+        <button type="button" data-action="cancel-operation" class="px-gutter-md py-gutter-xs rounded-md bg-dark-surface-container border border-dark-outline-variant text-dark-on-surface font-label text-label-lg">Cancel</button>
+        <button id="file-operation-submit" type="button" data-action="submit-operation" class="px-gutter-lg py-gutter-xs rounded-md bg-accent text-on-accent font-label text-label-lg">Create</button>
       </div>
     </div>
   </div>
@@ -366,6 +370,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
   </div>
 
   <script src="../scripts/common.js"></script>
+  <script src="../scripts/file-browser-model.js"></script>
   <script src="../scripts/files.js"></script>
 
 </body></html>

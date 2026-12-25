@@ -1,9 +1,22 @@
 const path = require('node:path');
-const { connectToServer, normalizeServerUrl } = require('./serverClient');
+const {
+  copyFile: copyServerFile,
+  createDirectory: createServerDirectory,
+  createFile: createServerFile,
+  connectToServer,
+  deleteFile: deleteServerFile,
+  listServerDirectory,
+  isSameOrDescendantPath,
+  moveFile: moveServerFile,
+  normalizeDirectoryPath,
+  normalizeServerUrl,
+  renameFile: renameServerFile
+} = require('./serverClient');
 const { PAGE_FILES } = require('./appState');
 const pagesDirectory = path.resolve(__dirname, '..', 'renderer', 'pages');
 
 const HEALTH_CHECK_INTERVAL_MS = 15000;
+const MAX_BATCH_SIZE = 500;
 
 function publicConnectionError(error) {
   if (error?.kind === 'authentication') return 'API Token is incorrect.';
@@ -15,6 +28,55 @@ function publicConnectionError(error) {
 
 function connectionStatusFor(error) {
   return error?.kind === 'authentication' ? 'auth_error' : 'connection_error';
+}
+
+function publicFileError(error) {
+  if (error?.kind === 'authentication' || error?.status === 401) {
+    return 'Authorization failed. Reconnect with a valid API Token.';
+  }
+  if (error?.kind === 'connection_changed') return 'The server connection changed. Reconnect and try again.';
+  if (error?.kind === 'timeout') return 'The server did not respond in time. Try again.';
+  if (error?.kind === 'connection') return 'The server is unavailable. Check the connection and try again.';
+  if (error?.kind === 'invalid_request') return 'The directory path is invalid.';
+  if (error?.status === 400) return 'The server rejected the directory path.';
+  if (error?.status === 403) return 'Access to this directory was denied.';
+  if (error?.status === 404) return 'Directory not found.';
+  if (error?.status === 409) return 'The selected path is not a directory.';
+  return 'Could not load the directory. The server returned an invalid or unexpected response.';
+}
+
+function publicOperationError(error, operation) {
+  if (error?.kind === 'authentication' || error?.status === 401) {
+    return 'Authorization failed. Reconnect with a valid API Token.';
+  }
+  if (error?.kind === 'timeout') {
+    return 'The operation timed out. Refresh the directory before retrying because its result may be unknown.';
+  }
+  if (error?.kind === 'connection' || error?.kind === 'connection_changed') {
+    return 'The server connection was lost. Refresh and check the directory before retrying.';
+  }
+  if (error?.kind === 'invalid_request' || error?.status === 400) {
+    return 'The name or server path is invalid.';
+  }
+  if (error?.kind === 'conflict' || error?.status === 409) {
+    return 'An item with that name already exists, or the operation conflicts with the selected path.';
+  }
+  if (error?.status === 403) return 'Access denied. The root directory or this object cannot be changed.';
+  if (error?.status === 404) return 'The source or destination directory was not found.';
+  const operationLabels = {
+    'files:create-directory': 'create the folder',
+    'files:create-file': 'create the file',
+    'files:rename': 'rename the item',
+    'files:delete': 'delete the item',
+    'files:copy': 'copy the item',
+    'files:move': 'move the item'
+  };
+  return `Could not ${operationLabels[operation] || 'complete the file operation'}.`;
+}
+
+function isConnectionFailure(error) {
+  return ['authentication', 'connection', 'connection_changed', 'timeout'].includes(error?.kind)
+    || error?.status === 401;
 }
 
 function logIpcFailure(logger, channel, error, secret = '') {
@@ -34,6 +96,28 @@ function registerIpc(connectionStore, {
   getMainWindow,
   ipcMain = require('electron').ipcMain,
   connectToServer: connectServer = connectToServer,
+  listServerDirectory: listDirectory = listServerDirectory,
+  createDirectory: createDirectoryRequest = createServerDirectory,
+  createFile: createFileRequest = createServerFile,
+  renameFile: renameFileRequest = renameServerFile,
+  deleteFile: deleteFileRequest = deleteServerFile,
+  copyFile: copyFileRequest = copyServerFile,
+  moveFile: moveFileRequest = moveServerFile,
+  confirmDelete: confirmDeletion = async ({ count, containsDirectories }) => {
+    const { response } = await require('electron').dialog.showMessageBox(getMainWindow(), {
+      type: 'warning',
+      buttons: ['Delete', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1,
+      title: count === 1 ? 'Delete item?' : 'Delete items?',
+      message: `Delete ${count} selected ${count === 1 ? 'item' : 'items'}?`,
+      detail: containsDirectories
+        ? 'Selected folders and all of their contents will be permanently deleted.'
+        : 'This operation cannot be undone.'
+    });
+    return response === 0;
+  },
+  clipboardWriteText = (value) => require('electron').clipboard.writeText(value),
   healthCheckIntervalMs = HEALTH_CHECK_INTERVAL_MS,
   logger = console
 }) {
@@ -112,6 +196,103 @@ function registerIpc(connectionStore, {
       name: typeof config.name === 'string' && config.name.trim() ? config.name.trim().slice(0, 100) : url,
       id: typeof config.id === 'string' ? config.id : undefined
     };
+  }
+
+  function invalidFileRequest(message = 'The file operation request is invalid.') {
+    const error = new Error(message);
+    error.clientMessage = message;
+    throw error;
+  }
+
+  function validateRequestObject(value, fields) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)
+        || Object.keys(value).some((key) => !fields.includes(key))) {
+      invalidFileRequest();
+    }
+    return value;
+  }
+
+  function validateOperationPath(input, allowRoot = false) {
+    let result;
+    try {
+      result = normalizeDirectoryPath(input);
+    } catch {
+      invalidFileRequest('Enter a valid server path.');
+    }
+    if (!allowRoot && result === '/') invalidFileRequest('The server root cannot be changed.');
+    return result;
+  }
+
+  function validateOperationName(input) {
+    if (typeof input !== 'string' || Buffer.byteLength(input, 'utf8') > 255 || !input.trim()
+        || input === '.' || input === '..' || /[\\/\0-\x1f\x7f]/.test(input)) {
+      invalidFileRequest('Enter a valid file or folder name.');
+    }
+    return input;
+  }
+
+  function validateSourcePaths(input) {
+    if (!Array.isArray(input) || input.length < 1 || input.length > MAX_BATCH_SIZE) {
+      invalidFileRequest(`Select between 1 and ${MAX_BATCH_SIZE} items.`);
+    }
+    const result = input.map((source) => validateOperationPath(source));
+    if (new Set(result).size !== result.length) invalidFileRequest('The same item cannot be selected more than once.');
+    return result;
+  }
+
+  function requireActiveConnection() {
+    if (!activeConnection || appState.getSnapshot().connectionStatus !== 'connected') {
+      invalidFileRequest('Connect to a server before using file operations.');
+    }
+    return activeConnection;
+  }
+
+  function updateConnectionAfterFileFailure(connection, error) {
+    if (activeConnection !== connection || !isConnectionFailure(error)) return;
+    activeConnection = null;
+    stopHealthMonitor();
+    appState.update({
+      connectionStatus: connectionStatusFor(error),
+      serverInfo: null,
+      serverUrl: null,
+      lastConnectionError: publicConnectionError(error)
+    });
+  }
+
+  async function performFileOperation(channel, operation, request, connection) {
+    if (activeConnection !== connection || appState.getSnapshot().connectionStatus !== 'connected') {
+      return {
+        success: false,
+        connectionLost: true,
+        message: 'The server connection changed. Refresh and check the directory before retrying.'
+      };
+    }
+    try {
+      const result = await operation({
+        ...request,
+        baseUrl: connection.url,
+        token: connection.token,
+        timeoutMs: 60000
+      });
+      return { success: true, result };
+    } catch (error) {
+      logIpcFailure(logger, channel, error, connection.token);
+      updateConnectionAfterFileFailure(connection, error);
+      return {
+        success: false,
+        connectionLost: isConnectionFailure(error),
+        message: publicOperationError(error, channel)
+      };
+    }
+  }
+
+  async function performSingleFileOperation(channel, operation, request) {
+    const connection = requireActiveConnection();
+    const result = await performFileOperation(channel, operation, request, connection);
+    if (!result.success) {
+      throw Object.assign(new Error(result.message), { clientMessage: result.message });
+    }
+    return result.result;
   }
 
   async function connect(config) {
@@ -270,6 +451,202 @@ function registerIpc(connectionStore, {
     };
   });
 
+  handle('files:list', async (_event, requestedPath) => {
+    let directoryPath;
+    try {
+      directoryPath = normalizeDirectoryPath(requestedPath);
+    } catch {
+      const error = new Error('The directory path is invalid.');
+      error.clientMessage = error.message;
+      throw error;
+    }
+
+    if (!activeConnection || appState.getSnapshot().connectionStatus !== 'connected') {
+      const error = new Error('Connect to a server before browsing files.');
+      error.clientMessage = error.message;
+      throw error;
+    }
+
+    const connection = activeConnection;
+    try {
+      const result = await listDirectory({
+        baseUrl: connection.url,
+        token: connection.token,
+        directoryPath,
+        timeoutMs: 8000
+      });
+      if (activeConnection !== connection
+          || appState.getSnapshot().connectionStatus !== 'connected') {
+        const error = new Error('The server connection changed. Reconnect and try again.');
+        error.kind = 'connection_changed';
+        throw error;
+      }
+      return result;
+    } catch (error) {
+      logIpcFailure(logger, 'files:list', error, connection.token);
+      updateConnectionAfterFileFailure(connection, error);
+      const message = publicFileError(error);
+      throw Object.assign(new Error(message), { clientMessage: message });
+    }
+  });
+
+  handle('files:create-directory', (_event, request) => {
+    validateRequestObject(request, ['directoryPath', 'name']);
+    return performSingleFileOperation('files:create-directory', createDirectoryRequest, {
+      directoryPath: validateOperationPath(request.directoryPath, true),
+      name: validateOperationName(request.name)
+    });
+  });
+
+  handle('files:create-file', (_event, request) => {
+    validateRequestObject(request, ['directoryPath', 'name']);
+    return performSingleFileOperation('files:create-file', createFileRequest, {
+      directoryPath: validateOperationPath(request.directoryPath, true),
+      name: validateOperationName(request.name)
+    });
+  });
+
+  handle('files:rename', (_event, request) => {
+    validateRequestObject(request, ['filePath', 'newName']);
+    return performSingleFileOperation('files:rename', renameFileRequest, {
+      filePath: validateOperationPath(request.filePath),
+      newName: validateOperationName(request.newName)
+    });
+  });
+
+  handle('files:delete', async (_event, requestedItems) => {
+    if (!Array.isArray(requestedItems) || requestedItems.length < 1
+        || requestedItems.length > MAX_BATCH_SIZE) {
+      invalidFileRequest(`Select between 1 and ${MAX_BATCH_SIZE} items to delete.`);
+    }
+    const items = requestedItems.map((item) => {
+      validateRequestObject(item, ['filePath', 'recursive']);
+      if (typeof item.recursive !== 'boolean') invalidFileRequest('Invalid delete options.');
+      return {
+        filePath: validateOperationPath(item.filePath),
+        recursive: item.recursive
+      };
+    });
+    if (new Set(items.map((item) => item.filePath)).size !== items.length) {
+      invalidFileRequest('The same item cannot be deleted more than once.');
+    }
+
+    const connection = requireActiveConnection();
+    const approved = await confirmDeletion({
+      count: items.length,
+      containsDirectories: items.some((item) => item.recursive)
+    });
+    if (!approved) return { cancelled: true, results: [] };
+
+    const results = [];
+    let connectionLost = false;
+    for (const item of items) {
+      if (connectionLost) {
+        results.push({
+          filePath: item.filePath,
+          success: false,
+          message: 'Not attempted because the server connection was lost.'
+        });
+        continue;
+      }
+      const outcome = await performFileOperation(
+        'files:delete',
+        deleteFileRequest,
+        item,
+        connection
+      );
+      connectionLost = outcome.connectionLost === true;
+      results.push(outcome.success
+        ? { filePath: item.filePath, success: true }
+        : { filePath: item.filePath, success: false, message: outcome.message });
+    }
+    return { cancelled: false, results };
+  });
+
+  handle('files:copy', async (_event, request) => {
+    validateRequestObject(request, ['sourcePaths', 'destinationDirectory']);
+    const sourcePaths = validateSourcePaths(request.sourcePaths);
+    const destinationDirectory = validateOperationPath(request.destinationDirectory, true);
+    const connection = requireActiveConnection();
+    const results = [];
+    let connectionLost = false;
+    for (const sourcePath of sourcePaths) {
+      const destinationPath = path.posix.join(destinationDirectory, path.posix.basename(sourcePath));
+      if (!connectionLost && isSameOrDescendantPath(sourcePath, destinationPath)) {
+        results.push({
+          sourcePath,
+          success: false,
+          message: 'A folder cannot be copied into itself or one of its subfolders.'
+        });
+        continue;
+      }
+      if (connectionLost) {
+        results.push({
+          sourcePath,
+          success: false,
+          message: 'Not attempted because the server connection was lost.'
+        });
+        continue;
+      }
+      const outcome = await performFileOperation(
+        'files:copy',
+        copyFileRequest,
+        { sourcePath, destinationDirectory },
+        connection
+      );
+      connectionLost = outcome.connectionLost === true;
+      results.push(outcome.success
+        ? { sourcePath, success: true, destination: outcome.result.destination }
+        : { sourcePath, success: false, message: outcome.message });
+    }
+    return { results };
+  });
+
+  handle('files:move', async (_event, request) => {
+    validateRequestObject(request, ['sourcePaths', 'destinationDirectory']);
+    const sourcePaths = validateSourcePaths(request.sourcePaths);
+    const destinationDirectory = validateOperationPath(request.destinationDirectory, true);
+    const connection = requireActiveConnection();
+    const results = [];
+    let connectionLost = false;
+    for (const sourcePath of sourcePaths) {
+      const destinationPath = path.posix.join(destinationDirectory, path.posix.basename(sourcePath));
+      if (!connectionLost && isSameOrDescendantPath(sourcePath, destinationPath)) {
+        results.push({
+          sourcePath,
+          success: false,
+          message: 'A folder cannot be moved into itself or one of its subfolders.'
+        });
+        continue;
+      }
+      if (connectionLost) {
+        results.push({
+          sourcePath,
+          success: false,
+          message: 'Not attempted because the server connection was lost.'
+        });
+        continue;
+      }
+      const outcome = await performFileOperation(
+        'files:move',
+        moveFileRequest,
+        { sourcePath, destinationDirectory },
+        connection
+      );
+      connectionLost = outcome.connectionLost === true;
+      results.push(outcome.success
+        ? { sourcePath, success: true, destination: outcome.result.destination }
+        : { sourcePath, success: false, message: outcome.message });
+    }
+    return { results };
+  });
+
+  handle('files:copy-path', async (_event, requestedPath) => {
+    const filePath = validateOperationPath(requestedPath);
+    await clipboardWriteText(filePath);
+    return { copied: true };
+  });
+
   handle('connections:get-saved', () => connectionStore.getSavedConnections());
 
   handle('connections:save', async (_event, config) => {
@@ -335,4 +712,4 @@ function registerIpc(connectionStore, {
   });
 }
 
-module.exports = { registerIpc, publicConnectionError, HEALTH_CHECK_INTERVAL_MS };
+module.exports = { registerIpc, publicConnectionError, publicFileError, HEALTH_CHECK_INTERVAL_MS };

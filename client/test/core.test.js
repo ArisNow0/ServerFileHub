@@ -77,6 +77,18 @@ test('main window and preload keep Electron security boundaries', async () => {
   assert.doesNotMatch(preloadSource, /ipcRenderer\.on\([^'"]/);
   assert.doesNotMatch(preloadSource, /ipcRenderer\.invoke\(channel/);
   assert.match(preloadSource, /contextBridge\.exposeInMainWorld/);
+  assert.match(preloadSource, /listFiles\(directoryPath\)/);
+  for (const method of [
+    'createDirectory(directoryPath, name)',
+    'createFile(directoryPath, name)',
+    'renameFile(filePath, newName)',
+    'deleteFiles(items)',
+    'copyFiles(sourcePaths, destinationDirectory)',
+    'moveFiles(sourcePaths, destinationDirectory)',
+    'copyFilePath(filePath)'
+  ]) {
+    assert.ok(preloadSource.includes(method), `missing explicit Preload method ${method}`);
+  }
   assert.doesNotMatch(preloadSource, /localStorage|sessionStorage/);
 });
 
@@ -111,8 +123,11 @@ test('integrated pages preserve their styles and use only local navigation and e
     assert.doesNotMatch(integrated, /unsafe-eval/i, `${pageName} permits eval`);
 
     const scriptSources = [...integrated.matchAll(/<script src="([^"]+)"/gi)].map((match) => match[1]);
-    assert.deepEqual(scriptSources.slice(-2), ['../scripts/common.js', `../scripts/${pageScripts[pageName]}`]);
-    for (const scriptSource of scriptSources.slice(-2)) {
+    const expectedScripts = pageName === 'serverfilehub_files.html'
+      ? ['../scripts/common.js', '../scripts/file-browser-model.js', '../scripts/files.js']
+      : ['../scripts/common.js', `../scripts/${pageScripts[pageName]}`];
+    assert.deepEqual(scriptSources.slice(-expectedScripts.length), expectedScripts);
+    for (const scriptSource of expectedScripts) {
       await fs.access(path.resolve(pagesDirectory, scriptSource));
     }
     for (const anchor of integrated.matchAll(/<a\b[^>]*>/gi)) {
@@ -126,4 +141,21 @@ test('integrated pages preserve their styles and use only local navigation and e
   assert.equal((sharedScript.match(/document\.addEventListener\('click'/g) || []).length, 1);
   assert.match(sharedScript, /routeHandlerRegistered/);
   assert.match(sharedScript, /appStateEventsRegistered/);
+
+  const filesScript = await fs.readFile(path.join(scriptsDirectory, 'files.js'), 'utf8');
+  assert.match(filesScript, /window\.serverFileHub\.listFiles\(directoryPath\)/);
+  const selectionHandler = filesScript.match(/function selectFromElement\(element, event\) \{([\s\S]*?)\n  \}/)?.[1];
+  assert.ok(selectionHandler);
+  assert.match(selectionHandler, /updateSelectionView\(\)/);
+  assert.doesNotMatch(selectionHandler, /render\(\)/);
+  const operationMethods = [
+    'createDirectory', 'createFile', 'renameFile', 'deleteFiles',
+    'copyFiles', 'moveFiles', 'copyFilePath'
+  ];
+  for (const operation of operationMethods) {
+    assert.ok(filesScript.includes(`window.serverFileHub.${operation}(`), `${operation} is not connected`);
+  }
+  assert.doesNotMatch(filesScript, /\bfetch\s*\(|Authorization|localStorage|sessionStorage/);
+  assert.doesNotMatch(filesScript, /server\.js|build\.tar\.gz|demo items/);
+  assert.match(filesScript, /requestAnimationFrame/);
 });

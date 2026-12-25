@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { createAppState } = require('../src/main/appState');
-const { registerIpc } = require('../src/main/ipc');
+const { registerIpc, publicFileError } = require('../src/main/ipc');
 
 function createHarness(t, connectServer, options = {}) {
   const handlers = new Map();
@@ -32,8 +32,17 @@ function createHarness(t, connectServer, options = {}) {
     getMainWindow: () => mainWindow,
     ipcMain,
     connectToServer: connectServer,
+    listServerDirectory: options.listServerDirectory,
+    createDirectory: options.createDirectory,
+    createFile: options.createFile,
+    renameFile: options.renameFile,
+    deleteFile: options.deleteFile,
+    copyFile: options.copyFile,
+    moveFile: options.moveFile,
+    confirmDelete: options.confirmDelete,
+    clipboardWriteText: options.clipboardWriteText,
     healthCheckIntervalMs: options.healthCheckIntervalMs,
-    logger: { error() {} }
+    logger: options.logger || { error() {} }
   });
   t.after(() => controller.stop());
 
@@ -164,4 +173,302 @@ test('connection monitor detects server loss and stops polling after the error',
   assert.equal(state.connectionStatus, 'connection_error');
   assert.equal(state.lastConnectionError, 'Server is unavailable or the address is incorrect.');
   assert.equal(checks, 2);
+});
+
+test('file listing IPC requires an active connection, validates paths and keeps the token in Main', async (t) => {
+  const logs = [];
+  const listed = [];
+  const harness = createHarness(t, async ({ url }) => successfulConnection(url), {
+    logger: { error: (...args) => logs.push(args) },
+    listServerDirectory: async (request) => {
+      listed.push(request);
+      return {
+        path: request.directoryPath,
+        items: [{ name: 'hello.txt', type: 'file', size: 5, modifiedAt: '2026-01-01T00:00:00.000Z' }]
+      };
+    }
+  });
+
+  await assert.rejects(harness.invoke('files:list', '/'), /Connect to a server/);
+  await harness.invoke('connection:connect', {
+    url: 'http://127.0.0.1:3000',
+    token: 'private-file-token'
+  });
+  await assert.rejects(harness.invoke('files:list', '/../outside'), /directory path is invalid/);
+  assert.deepEqual(listed, []);
+
+  const result = await harness.invoke('files:list', '\\folder\\child');
+  assert.equal(listed.length, 1);
+  assert.equal(listed[0].directoryPath, '/folder/child');
+  assert.equal(listed[0].token, 'private-file-token');
+  assert.equal(result.items[0].name, 'hello.txt');
+  assert.doesNotMatch(JSON.stringify(result), /private-file-token/);
+  assert.doesNotMatch(JSON.stringify(logs), /private-file-token/);
+});
+
+test('file listing IPC rejects results after the active connection changes', async (t) => {
+  let releaseListing;
+  const harness = createHarness(t, async ({ url }) => successfulConnection(url), {
+    listServerDirectory: () => new Promise((resolve) => { releaseListing = resolve; })
+  });
+  await harness.invoke('connection:connect', {
+    url: 'http://127.0.0.1:3000',
+    token: 'private-file-token'
+  });
+
+  const pending = harness.invoke('files:list', '/');
+  await harness.invoke('connection:disconnect');
+  releaseListing({ path: '/', items: [] });
+  await assert.rejects(pending, /server connection changed/i);
+});
+
+test('file API errors are translated to safe user messages', () => {
+  assert.equal(publicFileError({ status: 404, message: '/private/root not found' }), 'Directory not found.');
+  assert.equal(publicFileError({ status: 403 }), 'Access to this directory was denied.');
+  assert.equal(publicFileError({ kind: 'authentication' }), 'Authorization failed. Reconnect with a valid API Token.');
+  assert.equal(publicFileError({ kind: 'timeout' }), 'The server did not respond in time. Try again.');
+  assert.doesNotMatch(publicFileError({ kind: 'api', message: 'private server stack' }), /private server stack/);
+});
+
+test('file authentication failure clears the active connection without exposing the token', async (t) => {
+  const harness = createHarness(t, async ({ url }) => successfulConnection(url), {
+    listServerDirectory: async () => {
+      const error = new Error('unauthorized response');
+      error.kind = 'authentication';
+      error.status = 401;
+      throw error;
+    }
+  });
+  await harness.invoke('connection:connect', {
+    url: 'http://127.0.0.1:3000',
+    token: 'private-file-token'
+  });
+  await assert.rejects(harness.invoke('files:list', '/'), /Authorization failed/);
+
+  const state = harness.appState.getSnapshot();
+  assert.equal(state.connectionStatus, 'auth_error');
+  assert.equal(state.serverUrl, null);
+  assert.equal(state.lastConnectionError, 'API Token is incorrect.');
+  assert.doesNotMatch(JSON.stringify(state), /private-file-token/);
+  await assert.rejects(harness.invoke('files:list', '/'), /Connect to a server/);
+});
+
+test('file requests use the currently reconnected server and token', async (t) => {
+  const calls = [];
+  const harness = createHarness(t, async ({ url }) => successfulConnection(url), {
+    listServerDirectory: async (request) => {
+      calls.push({ url: request.baseUrl, token: request.token });
+      return { path: '/', items: [] };
+    }
+  });
+
+  await harness.invoke('connection:connect', {
+    url: 'http://127.0.0.1:3000',
+    token: 'first-token'
+  });
+  await harness.invoke('files:list', '/');
+  await harness.invoke('connection:disconnect');
+  await harness.invoke('connection:connect', {
+    url: 'http://127.0.0.1:4000',
+    token: 'second-token'
+  });
+  await harness.invoke('files:list', '/');
+
+  assert.deepEqual(calls, [
+    { url: 'http://127.0.0.1:3000', token: 'first-token' },
+    { url: 'http://127.0.0.1:4000', token: 'second-token' }
+  ]);
+});
+
+test('file operation IPC validates inputs and keeps credentials in Main', async (t) => {
+  const calls = [];
+  const harness = createHarness(t, async ({ url }) => successfulConnection(url), {
+    createDirectory: async (request) => {
+      calls.push({ operation: 'mkdir', ...request });
+      return { path: '/backup' };
+    },
+    createFile: async (request) => {
+      calls.push({ operation: 'create', ...request });
+      return { path: '/backup/notes.txt' };
+    },
+    renameFile: async (request) => {
+      calls.push({ operation: 'rename', ...request });
+      return { path: '/backup/renamed.txt' };
+    }
+  });
+
+  await harness.invoke('connection:connect', {
+    url: 'http://127.0.0.1:3000',
+    token: 'private-operation-token'
+  });
+  assert.deepEqual(await harness.invoke('files:create-directory', {
+    directoryPath: '/',
+    name: 'backup'
+  }), { path: '/backup' });
+  assert.deepEqual(await harness.invoke('files:create-file', {
+    directoryPath: '/backup',
+    name: 'notes.txt'
+  }), { path: '/backup/notes.txt' });
+  assert.deepEqual(await harness.invoke('files:rename', {
+    filePath: '\\backup\\notes.txt',
+    newName: 'renamed.txt'
+  }), { path: '/backup/renamed.txt' });
+
+  await assert.rejects(harness.invoke('files:create-file', {
+    directoryPath: '/../outside',
+    name: 'unsafe.txt'
+  }), /valid server path/);
+  await assert.rejects(harness.invoke('files:rename', {
+    filePath: '/backup/notes.txt',
+    newName: '../outside'
+  }), /valid file or folder name/);
+  assert.deepEqual(calls, [
+    {
+      operation: 'mkdir',
+      directoryPath: '/',
+      name: 'backup',
+      baseUrl: 'http://127.0.0.1:3000',
+      token: 'private-operation-token',
+      timeoutMs: 60000
+    },
+    {
+      operation: 'create',
+      directoryPath: '/backup',
+      name: 'notes.txt',
+      baseUrl: 'http://127.0.0.1:3000',
+      token: 'private-operation-token',
+      timeoutMs: 60000
+    },
+    {
+      operation: 'rename',
+      filePath: '/backup/notes.txt',
+      newName: 'renamed.txt',
+      baseUrl: 'http://127.0.0.1:3000',
+      token: 'private-operation-token',
+      timeoutMs: 60000
+    }
+  ]);
+});
+
+test('delete IPC requires Main-owned confirmation and reports partial results', async (t) => {
+  const calls = [];
+  const confirmations = [];
+  let approved = false;
+  const harness = createHarness(t, async ({ url }) => successfulConnection(url), {
+    confirmDelete: async (request) => {
+      confirmations.push(request);
+      return approved;
+    },
+    deleteFile: async ({ filePath, recursive }) => {
+      calls.push({ filePath, recursive });
+      if (filePath === '/denied.txt') {
+        const error = new Error('private server path denied');
+        error.status = 403;
+        throw error;
+      }
+      return { path: filePath, deleted: true };
+    }
+  });
+
+  await harness.invoke('connection:connect', {
+    url: 'http://127.0.0.1:3000',
+    token: 'private-delete-token'
+  });
+  const items = [
+    { filePath: '/file.txt', recursive: false },
+    { filePath: '/folder', recursive: true },
+    { filePath: '/denied.txt', recursive: false }
+  ];
+  assert.deepEqual(await harness.invoke('files:delete', items), {
+    cancelled: true,
+    results: []
+  });
+  assert.deepEqual(calls, []);
+  assert.deepEqual(confirmations[0], { count: 3, containsDirectories: true });
+
+  approved = true;
+  const outcome = await harness.invoke('files:delete', items);
+  assert.equal(outcome.cancelled, false);
+  assert.deepEqual(outcome.results.map(({ filePath, success }) => ({ filePath, success })), [
+    { filePath: '/file.txt', success: true },
+    { filePath: '/folder', success: true },
+    { filePath: '/denied.txt', success: false }
+  ]);
+  assert.match(outcome.results[2].message, /Access denied/);
+  assert.deepEqual(calls, [
+    { filePath: '/file.txt', recursive: false },
+    { filePath: '/folder', recursive: true },
+    { filePath: '/denied.txt', recursive: false }
+  ]);
+  assert.equal(harness.appState.getSnapshot().connectionStatus, 'connected');
+});
+
+test('copy and move IPC report item failures, prevent descendant destinations and stop on connection loss', async (t) => {
+  const copyCalls = [];
+  const moveCalls = [];
+  const harness = createHarness(t, async ({ url }) => successfulConnection(url), {
+    copyFile: async ({ sourcePath, destinationDirectory }) => {
+      copyCalls.push({ sourcePath, destinationDirectory });
+      if (sourcePath === '/conflict.txt') {
+        const error = new Error('already exists');
+        error.status = 409;
+        throw error;
+      }
+      return { source: sourcePath, destination: `${destinationDirectory}/${path.posix.basename(sourcePath)}` };
+    },
+    moveFile: async ({ sourcePath, destinationDirectory }) => {
+      moveCalls.push({ sourcePath, destinationDirectory });
+      if (sourcePath === '/offline.txt') {
+        const error = new Error('network unavailable');
+        error.kind = 'connection';
+        throw error;
+      }
+      return { source: sourcePath, destination: `${destinationDirectory}/${path.posix.basename(sourcePath)}` };
+    }
+  });
+
+  await harness.invoke('connection:connect', {
+    url: 'http://127.0.0.1:3000',
+    token: 'private-transfer-token'
+  });
+  const copied = await harness.invoke('files:copy', {
+    sourcePaths: ['/one.txt', '/conflict.txt', '/folder'],
+    destinationDirectory: '/archive'
+  });
+  assert.deepEqual(copied.results.map(({ sourcePath, success }) => ({ sourcePath, success })), [
+    { sourcePath: '/one.txt', success: true },
+    { sourcePath: '/conflict.txt', success: false },
+    { sourcePath: '/folder', success: true }
+  ]);
+  assert.match(copied.results[1].message, /name already exists/);
+
+  const selfCopy = await harness.invoke('files:copy', {
+    sourcePaths: ['/folder'],
+    destinationDirectory: '/folder/child'
+  });
+  assert.equal(selfCopy.results[0].success, false);
+  assert.match(selfCopy.results[0].message, /itself or one of its subfolders/);
+  assert.equal(copyCalls.length, 3);
+
+  const moved = await harness.invoke('files:move', {
+    sourcePaths: ['/offline.txt', '/not-attempted.txt'],
+    destinationDirectory: '/archive'
+  });
+  assert.equal(moved.results[0].success, false);
+  assert.equal(moved.results[0].connectionLost, undefined);
+  assert.match(moved.results[0].message, /connection was lost/);
+  assert.match(moved.results[1].message, /Not attempted/);
+  assert.equal(moveCalls.length, 1);
+  assert.equal(harness.appState.getSnapshot().connectionStatus, 'connection_error');
+});
+
+test('Copy Path uses the Main-owned clipboard after validating the server path', async (t) => {
+  const copied = [];
+  const harness = createHarness(t, async ({ url }) => successfulConnection(url), {
+    clipboardWriteText: async (value) => copied.push(value)
+  });
+
+  assert.deepEqual(await harness.invoke('files:copy-path', '\\folder\\file.txt'), { copied: true });
+  await assert.rejects(harness.invoke('files:copy-path', '/../outside'), /valid server path/);
+  assert.deepEqual(copied, ['/folder/file.txt']);
 });
