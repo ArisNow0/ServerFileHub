@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { normalizeServerUrl } = require('../src/main/serverClient');
 const { createConnectionStore } = require('../src/main/connectionStore');
 
@@ -74,4 +75,47 @@ test('main window and preload keep Electron security boundaries', async () => {
   assert.doesNotMatch(preloadSource, /ipcRenderer\.(send|sendSync)/);
   assert.doesNotMatch(preloadSource, /ipcRenderer\.(on|once|addListener)/);
   assert.match(preloadSource, /contextBridge\.exposeInMainWorld/);
+});
+
+test('integrated pages preserve their styles and use only local navigation and external page scripts', async () => {
+  const pageNames = [
+    'serverfilehub_connection.html',
+    'serverfilehub_files.html',
+    'serverfilehub_transfers.html',
+    'serverfilehub_server_overview.html'
+  ];
+  const pageScripts = {
+    'serverfilehub_connection.html': 'connection.js',
+    'serverfilehub_files.html': 'files.js',
+    'serverfilehub_transfers.html': 'transfers.js',
+    'serverfilehub_server_overview.html': 'server-overview.js'
+  };
+  const pagesDirectory = path.join(__dirname, '../src/renderer/pages');
+  const scriptsDirectory = path.join(__dirname, '../src/renderer/scripts');
+
+  for (const pageName of pageNames) {
+    const integrated = await fs.readFile(path.join(pagesDirectory, pageName), 'utf8');
+    const original = await fs.readFile(path.join(__dirname, '../../html', pageName), 'utf8');
+    const styleBlocks = (source) => source.match(/<style\b[^>]*>[\s\S]*?<\/style>/gi) || [];
+    const config = (source) => source.match(/<script id="tailwind-config">([\s\S]*?)<\/script>/i)?.[1];
+    const configHash = crypto.createHash('sha256').update(config(integrated)).digest('base64');
+
+    assert.deepEqual(styleBlocks(integrated), styleBlocks(original), `${pageName} CSS changed`);
+    assert.equal(config(integrated), config(original), `${pageName} Tailwind configuration changed`);
+    assert.ok(integrated.includes(`sha256-${configHash}`));
+    assert.doesNotMatch(integrated, /Windows 11 Custom Titlebar/);
+    assert.doesNotMatch(integrated, /\bon[a-z]+\s*=/i, `${pageName} contains inline event handlers`);
+    assert.doesNotMatch(integrated, /unsafe-eval/i, `${pageName} permits eval`);
+
+    const scriptSources = [...integrated.matchAll(/<script src="([^"]+)"/gi)].map((match) => match[1]);
+    assert.deepEqual(scriptSources.slice(-2), ['../scripts/common.js', `../scripts/${pageScripts[pageName]}`]);
+    for (const scriptSource of scriptSources.slice(-2)) {
+      await fs.access(path.resolve(pagesDirectory, scriptSource));
+    }
+    for (const anchor of integrated.matchAll(/<a\b[^>]*>/gi)) {
+      if (!/\bdata-route=/.test(anchor[0])) continue;
+      const href = anchor[0].match(/\bhref="([^"]+)"/i)?.[1];
+      assert.ok(pageNames.includes(href), `${pageName} has non-local navigation target ${href}`);
+    }
+  }
 });

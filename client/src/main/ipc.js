@@ -27,7 +27,7 @@ function registerIpc(connectionStore, safeStorage) {
         token: config.token,
         timeoutMs: 8000
       });
-      status = { state: 'connected', message: 'Подключено', baseUrl: result.baseUrl };
+      status = { state: 'connected', message: 'Подключено', baseUrl: result.baseUrl, serverInfo: result.info };
       if (config.save) {
         await connectionStore.saveConnection({
           id: config.id,
@@ -42,9 +42,12 @@ function registerIpc(connectionStore, safeStorage) {
         info: result.info
       };
     } catch (error) {
-      if (error.kind === 'authentication') status = { state: 'authentication-error', message: error.message };
-      else if (error.kind === 'timeout') status = { state: 'connection-error', message: error.message };
-      else status = { state: 'connection-error', message: error.message };
+      if (error.kind !== 'storage_unavailable') {
+        if (error.kind === 'authentication') status = { state: 'authentication-error', message: error.message };
+        else status = { state: 'connection-error', message: error.message };
+      } else {
+        status = { ...status, storageError: true };
+      }
       throw error;
     }
   });
@@ -73,7 +76,13 @@ function registerIpc(connectionStore, safeStorage) {
 
   ipcMain.handle('connections:connect-saved', async (_event, id) => {
     if (typeof id !== 'string') throw new Error('Некорректный идентификатор.');
-    const config = await connectionStore.connectSaved(id);
+    let config;
+    try {
+      config = await connectionStore.connectSaved(id);
+    } catch (error) {
+      status = { state: 'disconnected', message: error.message, storageError: error.kind === 'storage_unavailable' };
+      throw error;
+    }
     status = { state: 'connecting', message: 'Подключение...' };
     try {
       const result = await connectToServer({ url: config.url, token: config.token, timeoutMs: 8000 });
