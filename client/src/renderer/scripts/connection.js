@@ -14,16 +14,21 @@
     disconnected: { message: 'Disconnected — enter server address and API Token', color: 'dark-outline', border: 'dark-outline-variant' },
     connecting: { message: 'Connecting to server...', color: 'accent animate-pulse', border: 'accent/50' },
     connected: { message: 'Connected', color: 'success', border: 'success/50' },
-    'authentication-error': { message: 'Authentication Error — check the API Token', color: 'danger', border: 'danger/60' },
-    'connection-error': { message: 'Connection Error — server unavailable or address is invalid', color: 'warning', border: 'warning/60' }
+    auth_error: { message: 'Authentication Error — check the API Token', color: 'danger', border: 'danger/60' },
+    connection_error: { message: 'Connection Error — server unavailable or address is invalid', color: 'warning', border: 'warning/60' }
   };
 
-  function setStatus(state, message) {
-    const config = states[state] || states['connection-error'];
+  function setStatus(state, message, updateAction = true) {
+    const config = states[state] || states.connection_error;
     statusBanner.className = `p-gutter-md rounded-md bg-dark-surface-container border border-${config.border} flex items-center justify-between gap-gutter-md`;
     statusDot.className = `w-2.5 h-2.5 rounded-full bg-${config.color}`;
     statusText.textContent = message || config.message;
     document.getElementById('open-files-link').hidden = state !== 'connected';
+    if (updateAction) {
+      connectButton.disabled = state === 'connecting';
+      connectButton.dataset.action = state === 'connected' ? 'disconnect' : 'connect';
+      connectButton.querySelector('span').textContent = state === 'connected' ? 'Disconnect' : state === 'connecting' ? 'Connecting...' : 'Connect';
+    }
   }
 
   function buildServerUrl() {
@@ -37,7 +42,8 @@
     }
     const formattedHost = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
     try {
-      const url = new URL(`http://${formattedHost}:${port}`);
+      const protocol = addressInput.dataset.protocol === 'https:' ? 'https:' : 'http:';
+      const url = new URL(`${protocol}//${formattedHost}:${port}`);
       if (url.username || url.password || url.pathname !== '/' || url.port !== String(port)) throw new Error();
       return url.origin;
     } catch {
@@ -68,64 +74,67 @@
   }
 
   async function connect(config) {
-    connectButton.disabled = true;
-    connectButton.querySelector('span').textContent = 'Connecting...';
     setStatus('connecting');
     document.getElementById('server-info').hidden = true;
     try {
       const result = await config.action();
-      setStatus('connected', `Connected to ${result.status.baseUrl}`);
       showServerInfo(result.info);
-      await renderSavedConnections();
+      try {
+        await renderSavedConnections();
+      } catch {
+        window.serverFileHubUI.notify('Connected, but saved connections could not be refreshed.', 'warning');
+      }
       if (!config.saved) tokenInput.value = '';
-      window.serverFileHubUI.notify('Connected successfully. Opening Files...');
-      window.setTimeout(() => window.serverFileHubUI.navigate('files'), 500);
+      if (result.warning) window.serverFileHubUI.notify(result.warning, 'warning');
+      else window.serverFileHubUI.notify('Connection verified successfully.', 'success');
+      await window.serverFileHubUI.navigate('files');
     } catch (error) {
       let currentStatus;
       try {
-        currentStatus = await window.serverFileHub.getConnectionStatus();
+        currentStatus = await window.serverFileHub.getAppState();
       } catch {
         currentStatus = null;
       }
-      if (currentStatus?.state === 'connected') {
-        setStatus('connected', currentStatus.storageError
-          ? 'Connected, but secure storage is unavailable; this connection was not saved.'
-          : 'Connected, but the connection could not be saved.');
+      if (currentStatus?.connectionStatus === 'connected') {
+        setStatus('connected', currentStatus.lastConnectionError || 'Connected, but the connection could not be saved.');
       } else {
-        const state = error.kind === 'authentication' || currentStatus?.state === 'authentication-error'
-          ? 'authentication-error'
-          : 'connection-error';
-        setStatus(state, currentStatus?.storageError
-          ? 'Saved API Token is unavailable. Enter it again to reconnect.'
-          : error.message || states[state].message);
+        const state = currentStatus?.connectionStatus === 'auth_error' ? 'auth_error' : 'connection_error';
+        setStatus(state, currentStatus?.lastConnectionError || error.message || states[state].message);
       }
-      window.serverFileHubUI.notify(currentStatus?.storageError
-        ? 'Secure storage is unavailable. The saved token was not loaded.'
-        : error.message || 'Unable to connect to the server.');
-    } finally {
-      connectButton.disabled = false;
-      connectButton.querySelector('span').textContent = 'Connect';
+      if (!currentStatus?.lastConnectionError) {
+        window.serverFileHubUI.notify(error.message || 'Unable to connect to the server.', 'error');
+      }
     }
   }
 
   document.addEventListener('click', async (event) => {
+    if (!(event.target instanceof Element)) return;
     const action = event.target.closest('[data-action]');
     if (!action) return;
 
     if (action.dataset.action === 'toggle-token') {
       tokenInput.type = tokenInput.type === 'password' ? 'text' : 'password';
       document.getElementById('token-eye').textContent = tokenInput.type === 'password' ? 'visibility' : 'visibility_off';
+    } else if (action.dataset.action === 'disconnect' && !connectButton.disabled) {
+      try {
+        await window.serverFileHub.disconnect();
+        tokenInput.value = '';
+        document.getElementById('server-info').hidden = true;
+        window.serverFileHubUI.notify('Disconnected from the server.', 'info');
+      } catch {
+        window.serverFileHubUI.notify('Could not disconnect cleanly.', 'error');
+      }
     } else if (action.dataset.action === 'connect' && !connectButton.disabled) {
       let url;
       try {
         url = buildServerUrl();
       } catch (error) {
-        setStatus('connection-error', error.message);
+        setStatus('connection_error', error.message);
         return;
       }
       const token = tokenInput.value;
       if (!token.trim()) {
-        setStatus('authentication-error', 'Enter the API Token to connect.');
+        setStatus('auth_error', 'Enter the API Token to connect.');
         return;
       }
       const save = document.getElementById('save-connection').checked;
@@ -138,7 +147,7 @@
           name: new URL(url).host
         })
       });
-    } else if (action.dataset.connectionId) {
+    } else if (action.dataset.connectionId && !connectButton.disabled) {
       const id = action.dataset.connectionId;
       let saved;
       try {
@@ -149,8 +158,15 @@
       }
       const connection = saved.find((item) => item.id === id);
       if (connection) {
-        addressInput.value = new URL(connection.url).hostname.replace(/^\[|\]$/g, '');
-        portInput.value = new URL(connection.url).port || (new URL(connection.url).protocol === 'https:' ? '443' : '80');
+        try {
+          const savedUrl = new URL(connection.url);
+          addressInput.value = savedUrl.hostname.replace(/^\[|\]$/g, '');
+          addressInput.dataset.protocol = savedUrl.protocol;
+          portInput.value = savedUrl.port || (savedUrl.protocol === 'https:' ? '443' : '80');
+        } catch {
+          window.serverFileHubUI.notify('Saved server address is invalid.', 'error');
+          return;
+        }
       }
       await connect({ saved: true, action: () => window.serverFileHub.connectSaved(id) });
     } else if (action.dataset.action === 'preview-state') {
@@ -158,21 +174,39 @@
         disconnected: 'disconnected',
         connecting: 'connecting',
         connected: 'connected',
-        'auth-error': 'authentication-error',
-        'conn-error': 'connection-error'
+        'auth-error': 'auth_error',
+        'conn-error': 'connection_error'
       };
       const preview = previewMap[action.dataset.state];
-      if (preview) setStatus(preview, `Demo preview: ${states[preview].message}`);
+      if (preview) setStatus(preview, `Demo preview: ${states[preview].message}`, false);
     }
   });
 
-  window.serverFileHubUI.initPage('connection').then(({ status }) => {
-    if (status.state === 'connected') {
-      setStatus('connected', `Connected to ${status.baseUrl}`);
-      if (status.serverInfo) showServerInfo(status.serverInfo);
+  let lastReportedError = null;
+  window.serverFileHubUI.subscribeState((state) => {
+    setStatus(state.connectionStatus, state.lastConnectionError);
+    if (state.serverInfo) showServerInfo(state.serverInfo);
+    else document.getElementById('server-info').hidden = true;
+    if (state.serverUrl && !addressInput.value) {
+      try {
+        const serverUrl = new URL(state.serverUrl);
+        addressInput.value = serverUrl.hostname.replace(/^\[|\]$/g, '');
+        addressInput.dataset.protocol = serverUrl.protocol;
+        portInput.value = serverUrl.port || (serverUrl.protocol === 'https:' ? '443' : '80');
+      } catch {
+        window.serverFileHubUI.notify('The previous server address is invalid.', 'warning');
+      }
     }
-    return renderSavedConnections();
-  }).catch(() => {
-    window.serverFileHubUI.notify('Could not load saved connections.');
+    if (state.lastConnectionError && state.lastConnectionError !== lastReportedError) {
+      const type = state.connectionStatus === 'connected' ? 'warning' : 'error';
+      window.serverFileHubUI.notify(state.lastConnectionError, type);
+      lastReportedError = state.lastConnectionError;
+    } else if (!state.lastConnectionError) {
+      lastReportedError = null;
+    }
+  });
+
+  window.serverFileHubUI.initPage('connection').then(() => renderSavedConnections()).catch(() => {
+    window.serverFileHubUI.notify('Could not load saved connections.', 'error');
   });
 })();

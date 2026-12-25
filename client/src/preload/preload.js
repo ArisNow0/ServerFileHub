@@ -1,6 +1,18 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('serverFileHub', {
+  getAppState() {
+    return ipcRenderer.invoke('app:get-state');
+  },
+  navigate(page) {
+    return ipcRenderer.invoke('app:navigate', page);
+  },
+  onAppStateChanged(callback) {
+    if (typeof callback !== 'function') throw new TypeError('A state change callback is required.');
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on('app:state-changed', listener);
+    return () => ipcRenderer.removeListener('app:state-changed', listener);
+  },
   connect(config) {
     return ipcRenderer.invoke('connection:connect', config);
   },

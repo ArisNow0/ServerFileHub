@@ -1,14 +1,10 @@
 const { BrowserWindow } = require('electron');
 const path = require('node:path');
 const { fileURLToPath } = require('node:url');
+const { PAGE_FILES } = require('./appState');
 
 const pagesDirectory = path.resolve(__dirname, '..', 'renderer', 'pages');
-const pageFiles = new Set([
-  'serverfilehub_connection.html',
-  'serverfilehub_files.html',
-  'serverfilehub_transfers.html',
-  'serverfilehub_server_overview.html'
-]);
+const pageFiles = new Set(Object.values(PAGE_FILES));
 
 function isAllowedPageUrl(url) {
   try {
@@ -21,7 +17,14 @@ function isAllowedPageUrl(url) {
   }
 }
 
-function createMainWindow() {
+function pageFromUrl(url) {
+  if (!isAllowedPageUrl(url)) return null;
+  const fileName = path.basename(fileURLToPath(new URL(url)));
+  return Object.keys(PAGE_FILES).find((page) => PAGE_FILES[page] === fileName) || null;
+}
+
+function createMainWindow(appState) {
+  const initialPage = appState.getInitialPage();
   const window = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -40,15 +43,26 @@ function createMainWindow() {
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event, url) => {
     if (!isAllowedPageUrl(url)) event.preventDefault();
+    else if (pageFromUrl(url) !== 'connection' && appState.getSnapshot().connectionStatus !== 'connected') {
+      event.preventDefault();
+      appState.update({ currentPage: 'connection' });
+      window.loadFile(path.join(pagesDirectory, PAGE_FILES.connection))
+        .catch((error) => console.error('Unable to open the Connection page:', error?.code || error?.name));
+    }
   });
   window.webContents.on('will-redirect', (event, url) => {
     if (!isAllowedPageUrl(url)) event.preventDefault();
   });
-  window.loadFile(path.join(pagesDirectory, 'serverfilehub_connection.html'));
+  window.webContents.on('did-navigate', (_event, url) => {
+    const page = pageFromUrl(url);
+    if (page) appState.update({ currentPage: page });
+  });
+  window.loadFile(path.join(pagesDirectory, PAGE_FILES[initialPage]))
+    .catch((error) => console.error('Unable to load the initial page:', error?.code || error?.name));
   window.webContents.on('render-process-gone', (_event, details) => {
     console.error('Renderer остановлен:', details.reason);
   });
   return window;
 }
 
-module.exports = { createMainWindow, isAllowedPageUrl };
+module.exports = { createMainWindow, isAllowedPageUrl, pageFromUrl, pagesDirectory };

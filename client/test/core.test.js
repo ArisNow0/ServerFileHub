@@ -73,8 +73,11 @@ test('main window and preload keep Electron security boundaries', async () => {
   assert.match(windowSource, /nodeIntegration:\s*false/);
   assert.match(windowSource, /sandbox:\s*true/);
   assert.doesNotMatch(preloadSource, /ipcRenderer\.(send|sendSync)/);
-  assert.doesNotMatch(preloadSource, /ipcRenderer\.(on|once|addListener)/);
+  assert.match(preloadSource, /ipcRenderer\.on\('app:state-changed', listener\)/);
+  assert.doesNotMatch(preloadSource, /ipcRenderer\.on\([^'"]/);
+  assert.doesNotMatch(preloadSource, /ipcRenderer\.invoke\(channel/);
   assert.match(preloadSource, /contextBridge\.exposeInMainWorld/);
+  assert.doesNotMatch(preloadSource, /localStorage|sessionStorage/);
 });
 
 test('integrated pages preserve their styles and use only local navigation and external page scripts', async () => {
@@ -118,4 +121,9 @@ test('integrated pages preserve their styles and use only local navigation and e
       assert.ok(pageNames.includes(href), `${pageName} has non-local navigation target ${href}`);
     }
   }
+
+  const sharedScript = await fs.readFile(path.join(scriptsDirectory, 'common.js'), 'utf8');
+  assert.equal((sharedScript.match(/document\.addEventListener\('click'/g) || []).length, 1);
+  assert.match(sharedScript, /routeHandlerRegistered/);
+  assert.match(sharedScript, /appStateEventsRegistered/);
 });
