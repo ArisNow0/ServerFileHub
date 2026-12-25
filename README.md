@@ -5,6 +5,7 @@ ServerFileHub — настольный файловый менеджер для 
 ## Состояние
 
 Завершены Backend Core, File API и Transfer API: конфигурация запуска, Bearer-авторизация, единый формат ошибок, health-информация, информация о сервере, guard для файловых путей, операции просмотра/создания/переименования/удаления и потоковые upload/download вместе с copy/move.
+Реализован экран подключения Electron-клиента с безопасным IPC и шифрованием токена через safeStorage.
 
 ## Структура
 
@@ -18,7 +19,7 @@ ServerFileHub — настольный файловый менеджер для 
 Установите Node.js 24 LTS и pnpm 11.25.0. Из корня проекта:
 
 ```powershell
-pnpm install --frozen-lockfile --ignore-scripts
+pnpm install --frozen-lockfile
 node --test scripts/project.test.cjs
 ```
 
@@ -41,6 +42,6 @@ npm test
 
 Для обычного запуска используйте `npm start`. Серверный пакет также поддерживает запуск из каталога `server`.
 
-Установка первого этапа пропускает сценарии зависимостей. Поэтому бинарный файл Electron пока не загружен; подготовка запуска клиента относится к этапу Electron.
+Установка должна запускать `postinstall` Electron, который загружает приложение `electron.exe`. Workspace разрешает этот install script; не используйте `--ignore-scripts`, иначе Electron не запустится.
 
 Подробнее: [разработка](docs/DEVELOPMENT.md), [установка](docs/INSTALL.md), [план API](docs/API.md).

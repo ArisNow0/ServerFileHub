@@ -7,11 +7,11 @@
 ## Команды
 
 ```powershell
-pnpm install --frozen-lockfile --ignore-scripts
+pnpm install --frozen-lockfile
 node --test scripts/project.test.cjs
 ```
 
-Установка пропускает сценарии зависимостей. Бинарный файл Electron потребуется подготовить на этапе клиента.
+Workspace разрешает install script только для Electron: его `postinstall` загружает бинарник Electron для текущей платформы. Не устанавливайте зависимости с `--ignore-scripts`.
 
 Для локальной конфигурации скопируйте `server/.env.example` в `server/.env`. Задайте существующий абсолютный путь в `ROOT_DIR`, непустой случайный `API_TOKEN`, а также `HOST`, `PORT` и `NODE_ENV`. Переменные окружения имеют приоритет над значениями из файла. Пустой токен, неверный порт или несуществующий корень блокируют запуск.
 

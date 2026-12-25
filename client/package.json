@@ -9,7 +9,8 @@
   },
   "scripts": {
     "start": "electron .",
-    "build": "electron-builder --win"
+    "build": "electron-builder --win",
+    "test": "node --test test"
   },
   "devDependencies": {
     "electron": "^39.0.0",

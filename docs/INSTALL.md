@@ -5,7 +5,7 @@
 Для разработки сервера потребуется Node.js 24 LTS и pnpm 11.25.0. После получения исходников выполните из корня проекта:
 
 ```sh
-pnpm install --frozen-lockfile --ignore-scripts
+pnpm install --frozen-lockfile
 cp server/.env.example server/.env
 ```
 
@@ -13,4 +13,4 @@ cp server/.env.example server/.env
 
 ## Windows
 
-Клиент будет поставляться установщиком Windows. На этапе подготовки проекта установщик ещё не создан. Для разработки используйте версии инструментов из [DEVELOPMENT.md](DEVELOPMENT.md).
+Клиент запускается из корня проекта командой `pnpm dev:client`. Установка зависимостей должна выполнять Electron `postinstall`; не используйте `--ignore-scripts`, иначе бинарник Electron не будет загружен. Для разработки используйте версии инструментов из [DEVELOPMENT.md](DEVELOPMENT.md).

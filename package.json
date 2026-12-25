@@ -8,11 +8,11 @@
     "node": ">=24 <25"
   },
   "scripts": {
-    "test": "node --test scripts/*.test.cjs server/test/*.test.js",
+    "test": "node --test scripts/*.test.cjs server/test/*.test.js client/test/*.test.js",
     "dev": "node --watch server/src/server.js",
     "start": "node server/src/server.js",
     "test:server": "pnpm --filter server-file-hub-server test",
     "dev:server": "pnpm --filter server-file-hub-server dev",
-    "dev:client": "pnpm --filter server-file-hub-client start"
+    "dev:client": "npm --prefix client start"
   }
 }
