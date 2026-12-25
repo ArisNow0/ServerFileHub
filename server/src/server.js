@@ -3,6 +3,8 @@ const helmet = require('helmet');
 const { loadConfig, ConfigError } = require('./config');
 const { HttpError, errorHandler } = require('./lib/errors');
 const { createAuthMiddleware } = require('./middleware/auth');
+const { createFilesRouter } = require('./routes/files');
+const { createTransferRouter } = require('./routes/transfer');
 const { version } = require('../package.json');
 
 function createApp(config = null) {
@@ -23,6 +25,8 @@ function createApp(config = null) {
       rootDir: resolvedConfig.rootDir
     });
   });
+  app.use('/api/files', createAuthMiddleware(resolvedConfig.apiToken), createFilesRouter(resolvedConfig.rootDir));
+  app.use('/api/files', createAuthMiddleware(resolvedConfig.apiToken), createTransferRouter(resolvedConfig.rootDir, resolvedConfig.maxUploadSize));
   app.use((req, res, next) => next(new HttpError(404)));
   app.use(errorHandler);
   return app;

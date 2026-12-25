@@ -14,6 +14,7 @@ function loadConfig({ env = process.env, envFile = path.join(__dirname, '..', '.
   const portText = String(env.PORT ?? '3000').trim();
   const rootDir = (env.ROOT_DIR ?? '').trim();
   const apiToken = String(env.API_TOKEN ?? '').trim();
+  const maxUploadText = String(env.MAX_UPLOAD_SIZE ?? '1073741824').trim();
   const nodeEnv = (env.NODE_ENV ?? 'development').trim();
 
   if (!host) throw new ConfigError('HOST не должен быть пустым.');
@@ -23,6 +24,9 @@ function loadConfig({ env = process.env, envFile = path.join(__dirname, '..', '.
   }
   if (!rootDir || !path.isAbsolute(rootDir)) {
     throw new ConfigError('ROOT_DIR должен быть задан абсолютным путём.');
+  }
+  if (!/^\d+$/.test(maxUploadText) || Number(maxUploadText) < 1) {
+    throw new ConfigError('MAX_UPLOAD_SIZE должен быть положительным целым числом байт.');
   }
   try {
     if (!fs.statSync(rootDir).isDirectory()) throw new Error('Not a directory');
@@ -38,6 +42,7 @@ function loadConfig({ env = process.env, envFile = path.join(__dirname, '..', '.
     port: Number(portText),
     rootDir: fs.realpathSync.native(path.resolve(rootDir)),
     apiToken,
+    maxUploadSize: Number(maxUploadText),
     nodeEnv
   });
 }

@@ -20,6 +20,7 @@ test('reads settings from an env file', () => {
   assert.equal(result.rootDir, path.resolve(directory));
   assert.equal(result.nodeEnv, 'test');
   assert.equal(result.apiToken, 'test-secret');
+  assert.equal(result.maxUploadSize, 1073741824);
 });
 
 test('uses defaults and respects environment overrides', () => {
@@ -52,4 +53,11 @@ test('requires a non-empty API token', () => {
   assert.throws(() => config({ ROOT_DIR: directory }), ConfigError);
   assert.throws(() => config({ ROOT_DIR: directory, API_TOKEN: '' }), ConfigError);
   assert.throws(() => config({ ROOT_DIR: directory, API_TOKEN: '   ' }), ConfigError);
+});
+
+test('validates upload size', () => {
+  for (const size of ['', '0', '-1', '1.5', '1MB']) {
+    assert.throws(() => config({ ROOT_DIR: directory, API_TOKEN: 'test-secret', MAX_UPLOAD_SIZE: size }), ConfigError);
+  }
+  assert.equal(config({ ROOT_DIR: directory, API_TOKEN: 'test-secret', MAX_UPLOAD_SIZE: '2048' }).maxUploadSize, 2048);
 });

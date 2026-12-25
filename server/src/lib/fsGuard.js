@@ -85,7 +85,11 @@ function resolveSafePath(rootDir, input, options = {}) {
     try {
       fs.lstatSync(candidate);
     } catch (error) {
-      if (error.code === 'ENOENT') throw new Error('Путь не существует.');
+      if (error.code === 'ENOENT') {
+        const missing = new Error('Путь не существует.');
+        missing.code = 'ENOENT';
+        throw missing;
+      }
       throw error;
     }
   }
