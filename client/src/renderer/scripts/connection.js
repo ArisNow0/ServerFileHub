@@ -9,6 +9,7 @@
   const savedList = document.getElementById('saved-servers-list');
   const savedEmpty = document.getElementById('saved-servers-empty');
   const savedTemplate = document.getElementById('saved-server-template');
+  let selectedServerId = null;
 
   const states = {
     disconnected: { message: 'Disconnected — enter server address and API Token', color: 'dark-outline', border: 'dark-outline-variant' },
@@ -18,17 +19,33 @@
     connection_error: { message: 'Connection Error — server unavailable or address is invalid', color: 'warning', border: 'warning/60' }
   };
 
-  function setStatus(state, message, updateAction = true) {
+  const savedLabels = {
+    disconnected: 'Disconnected', connecting: 'Connecting…', connected: 'Connected',
+    auth_error: 'Authentication error', connection_error: 'Connection error'
+  };
+
+  function updateSavedStatus(state, serverUrl) {
+    for (const button of savedList.querySelectorAll('[data-connection-id]')) {
+      const selected = selectedServerId
+        ? button.dataset.connectionId === selectedServerId
+        : serverUrl && button.querySelector('[data-saved-url]').textContent === serverUrl;
+      const status = selected ? state : 'disconnected';
+      button.disabled = state === 'connecting';
+      button.querySelector('[data-saved-status]').textContent = savedLabels[status];
+      button.querySelector('[data-saved-dot]').className = `w-2 h-2 rounded-full bg-${states[status].color}`;
+    }
+  }
+
+  function setStatus(state, message) {
     const config = states[state] || states.connection_error;
     statusBanner.className = `p-gutter-md rounded-md bg-dark-surface-container border border-${config.border} flex items-center justify-between gap-gutter-md`;
     statusDot.className = `w-2.5 h-2.5 rounded-full bg-${config.color}`;
     statusText.textContent = message || config.message;
     document.getElementById('open-files-link').hidden = state !== 'connected';
-    if (updateAction) {
-      connectButton.disabled = state === 'connecting';
-      connectButton.dataset.action = state === 'connected' ? 'disconnect' : 'connect';
-      connectButton.querySelector('span').textContent = state === 'connected' ? 'Disconnect' : state === 'connecting' ? 'Connecting...' : 'Connect';
-    }
+    connectButton.disabled = state === 'connecting';
+    connectButton.dataset.action = state === 'connected' ? 'disconnect' : 'connect';
+    connectButton.querySelector('span').textContent = state === 'connected' ? 'Disconnect' : state === 'connecting' ? 'Connecting...' : 'Connect';
+    updateSavedStatus(state, window.serverFileHubUI.getState().serverUrl);
   }
 
   function buildServerUrl() {
@@ -71,9 +88,12 @@
       button.dataset.connectionId = connection.id;
       savedList.append(button);
     }
+    const state = window.serverFileHubUI.getState();
+    updateSavedStatus(state.connectionStatus, state.serverUrl);
   }
 
   async function connect(config) {
+    selectedServerId = config.id || null;
     setStatus('connecting');
     document.getElementById('server-info').hidden = true;
     try {
@@ -147,38 +167,18 @@
           name: new URL(url).host
         })
       });
-    } else if (action.dataset.connectionId && !connectButton.disabled) {
+    } else if (action.dataset.action === 'connect-saved' && !connectButton.disabled) {
       const id = action.dataset.connectionId;
-      let saved;
       try {
-        saved = await window.serverFileHub.getSavedConnections();
+        const savedUrl = new URL(action.querySelector('[data-saved-url]').textContent);
+        addressInput.value = savedUrl.hostname.replace(/^\[|\]$/g, '');
+        addressInput.dataset.protocol = savedUrl.protocol;
+        portInput.value = savedUrl.port || (savedUrl.protocol === 'https:' ? '443' : '80');
       } catch {
-        window.serverFileHubUI.notify('Could not load saved connection settings.');
+        window.serverFileHubUI.notify('Saved server address is invalid.', 'error');
         return;
       }
-      const connection = saved.find((item) => item.id === id);
-      if (connection) {
-        try {
-          const savedUrl = new URL(connection.url);
-          addressInput.value = savedUrl.hostname.replace(/^\[|\]$/g, '');
-          addressInput.dataset.protocol = savedUrl.protocol;
-          portInput.value = savedUrl.port || (savedUrl.protocol === 'https:' ? '443' : '80');
-        } catch {
-          window.serverFileHubUI.notify('Saved server address is invalid.', 'error');
-          return;
-        }
-      }
-      await connect({ saved: true, action: () => window.serverFileHub.connectSaved(id) });
-    } else if (action.dataset.action === 'preview-state') {
-      const previewMap = {
-        disconnected: 'disconnected',
-        connecting: 'connecting',
-        connected: 'connected',
-        'auth-error': 'auth_error',
-        'conn-error': 'connection_error'
-      };
-      const preview = previewMap[action.dataset.state];
-      if (preview) setStatus(preview, `Demo preview: ${states[preview].message}`, false);
+      await connect({ id, saved: true, action: () => window.serverFileHub.connectSaved(id) });
     }
   });
 

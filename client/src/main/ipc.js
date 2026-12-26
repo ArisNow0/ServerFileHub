@@ -1,4 +1,6 @@
 const path = require('node:path');
+const fs = require('node:fs/promises');
+const { createDragFiles } = require('./dragFiles');
 const {
   copyFile: copyServerFile,
   createDirectory: createServerDirectory,
@@ -11,9 +13,13 @@ const {
   moveFile: moveServerFile,
   normalizeDirectoryPath,
   normalizeServerUrl,
+  readFileText: readServerFileText,
+  readImagePreview: readServerImagePreview,
   renameFile: renameServerFile,
+  saveFileText: saveServerFileText,
   statServerObject,
-  uploadServerFile
+  uploadServerFile,
+  MAX_EDITABLE_FILE_BYTES
 } = require('./serverClient');
 const { PAGE_FILES } = require('./appState');
 const { createTransferManager } = require('./transferManager');
@@ -51,6 +57,9 @@ function publicFileError(error) {
 }
 
 function publicOperationError(error, operation) {
+  if (operation === 'files:move' && error?.apiCode === 'MOVE_SOURCE_CLEANUP_FAILED') {
+    return 'The copy was saved at the destination. The original could only be partially removed or could not be removed at all.';
+  }
   if (error?.kind === 'authentication' || error?.status === 401) {
     return 'Authorization failed. Reconnect with a valid API Token.';
   }
@@ -77,6 +86,35 @@ function publicOperationError(error, operation) {
     'files:move': 'move the item'
   };
   return `Could not ${operationLabels[operation] || 'complete the file operation'}.`;
+}
+
+function publicContentError(error, operation) {
+  if (error?.kind === 'authentication' || error?.status === 401) {
+    return 'Authorization failed. Reconnect with a valid API Token.';
+  }
+  if (error?.kind === 'connection_changed') return 'The server connection changed. Reconnect and try again.';
+  if (error?.kind === 'timeout') return 'The server did not respond in time. Try again.';
+  if (error?.kind === 'connection') return 'The server is unavailable. Check the connection and try again.';
+  if (error?.kind === 'invalid_request' || error?.status === 400) {
+    if (error?.apiCode === 'BINARY_FILE') return 'This file contains binary data and cannot be opened as text.';
+    if (error?.apiCode === 'UNSUPPORTED_ENCODING') return 'This file is not valid UTF-8 text.';
+    return 'The file path or content is invalid.';
+  }
+  if (error?.status === 403) return 'Access to this file was denied or the path contains a symbolic link.';
+  if (error?.status === 404) return 'The file no longer exists on the server.';
+  if (error?.status === 409 && error?.apiCode === 'FILE_CHANGED') {
+    return 'The file changed on the server. Reload it before saving to avoid losing changes.';
+  }
+  if (error?.status === 409) return 'Only regular files can be opened or edited.';
+  if (error?.apiCode === 'INSUFFICIENT_STORAGE') return 'The server does not have enough space to save this file.';
+  if (error?.status === 413 || error?.apiCode === 'FILE_TOO_LARGE') {
+    return operation === 'preview'
+      ? 'This image is larger than the preview limit. Download it to view it.'
+      : 'This text file is larger than the editor limit.';
+  }
+  return operation === 'preview'
+    ? 'Could not load the image preview.'
+    : 'Could not read or save the file.';
 }
 
 function isConnectionFailure(error) {
@@ -111,8 +149,12 @@ function registerIpc(connectionStore, {
   uploadTransfer: uploadTransferRequest = uploadServerFile,
   downloadTransfer: downloadTransferRequest = downloadServerFile,
   statServerObject: statServerObjectRequest = statServerObject,
+  readFileText: readFileTextRequest = readServerFileText,
+  saveFileText: saveFileTextRequest = saveServerFileText,
+  previewImage: previewImageRequest = readServerImagePreview,
   dialog = null,
   getDownloadsPath = () => null,
+  dragCacheRoot,
   transferFileSystem,
   confirmDelete: confirmDeletion = async ({ count, containsDirectories }) => {
     const { response } = await require('electron').dialog.showMessageBox(getMainWindow(), {
@@ -133,6 +175,7 @@ function registerIpc(connectionStore, {
   logger = console
 }) {
   let activeConnection = null;
+  let serverInfoRequest = null;
   let monitorTimer = null;
   let monitorPending = false;
 
@@ -157,7 +200,9 @@ function registerIpc(connectionStore, {
         return await handler(event, ...args);
       } catch (error) {
         logIpcFailure(logger, channel, error);
-        throw new Error(error?.clientMessage || 'Unable to complete this request.');
+        const publicError = new Error(error?.clientMessage || 'Unable to complete this request.');
+        if (error?.code === 'FILE_CHANGED') publicError.code = 'FILE_CHANGED';
+        throw publicError;
       }
     });
   }
@@ -270,6 +315,31 @@ function registerIpc(connectionStore, {
     });
   }
 
+  function refreshServerInfo(connection) {
+    if (serverInfoRequest?.connection === connection) return serverInfoRequest.promise;
+
+    const request = { connection, promise: null };
+    request.promise = (async () => {
+      const result = await connectServer({
+        url: connection.url,
+        token: connection.token,
+        timeoutMs: 8000
+      });
+      if (activeConnection !== connection
+          || appState.getSnapshot().connectionStatus !== 'connected') {
+        const error = new Error('The server connection changed.');
+        error.kind = 'connection_changed';
+        throw error;
+      }
+      const snapshot = appState.update({ serverInfo: result.info, lastConnectionError: null });
+      return snapshot.serverInfo;
+    })().finally(() => {
+      if (serverInfoRequest === request) serverInfoRequest = null;
+    });
+    serverInfoRequest = request;
+    return request.promise;
+  }
+
   const transferManager = createTransferManager({
     getConnection: () => activeConnection,
     getMainWindow,
@@ -292,6 +362,10 @@ function registerIpc(connectionStore, {
     },
     onRequestFailure: updateConnectionAfterFileFailure,
     logger
+  });
+
+  const dragFiles = dragCacheRoot && createDragFiles({
+    root: dragCacheRoot, transfers: transferManager, getConnection: () => activeConnection, logger
   });
 
   function validateTransferPaths(input) {
@@ -339,6 +413,32 @@ function registerIpc(connectionStore, {
       throw Object.assign(new Error(result.message), { clientMessage: result.message });
     }
     return result.result;
+  }
+
+  async function performContentOperation(channel, operation, request, kind) {
+    const connection = requireActiveConnection();
+    try {
+      const result = await operation({
+        ...request,
+        baseUrl: connection.url,
+        token: connection.token,
+        timeoutMs: 60000
+      });
+      if (activeConnection !== connection
+          || appState.getSnapshot().connectionStatus !== 'connected') {
+        const error = new Error('The server connection changed.');
+        error.kind = 'connection_changed';
+        throw error;
+      }
+      return result;
+    } catch (error) {
+      logIpcFailure(logger, channel, error, connection.token);
+      updateConnectionAfterFileFailure(connection, error);
+      const message = publicContentError(error, kind);
+      const safeError = { clientMessage: message };
+      if (error?.apiCode === 'FILE_CHANGED') safeError.code = 'FILE_CHANGED';
+      throw Object.assign(new Error(message), safeError);
+    }
   }
 
   async function connect(config) {
@@ -421,17 +521,7 @@ function registerIpc(connectionStore, {
       monitorPending = true;
       const monitoredConnection = activeConnection;
       try {
-        const result = await connectServer({
-          url: monitoredConnection.url,
-          token: monitoredConnection.token,
-          timeoutMs: 8000
-        });
-        if (activeConnection === monitoredConnection) {
-          appState.update({
-            serverInfo: result.info,
-            lastConnectionError: null
-          });
-        }
+        await refreshServerInfo(monitoredConnection);
       } catch (error) {
         if (activeConnection === monitoredConnection) {
           activeConnection = null;
@@ -500,6 +590,32 @@ function registerIpc(connectionStore, {
     };
   });
 
+  handle('server:refresh-info', async () => {
+    if (appState.getSnapshot().currentPage !== 'overview') {
+      invalidFileRequest('Open Server Overview before refreshing server information.');
+    }
+    const connection = requireActiveConnection();
+    try {
+      return await refreshServerInfo(connection);
+    } catch (error) {
+      if (activeConnection === connection) {
+        logIpcFailure(logger, 'server:refresh-info', error, connection.token);
+        updateConnectionAfterFileFailure(connection, error);
+      }
+      let message = 'Could not refresh server information.';
+      if (error?.kind === 'authentication' || error?.status === 401) {
+        message = 'Authorization failed. Reconnect with a valid API Token.';
+      } else if (error?.kind === 'timeout') {
+        message = 'The server did not respond in time. Try refreshing again.';
+      } else if (error?.kind === 'connection' || error?.kind === 'connection_changed') {
+        message = 'The server connection was lost.';
+      } else if (error?.kind === 'api') {
+        message = 'The server returned invalid or unavailable information.';
+      }
+      throw Object.assign(new Error(message), { clientMessage: message });
+    }
+  });
+
   handle('files:list', async (_event, requestedPath) => {
     let directoryPath;
     try {
@@ -537,6 +653,43 @@ function registerIpc(connectionStore, {
       const message = publicFileError(error);
       throw Object.assign(new Error(message), { clientMessage: message });
     }
+  });
+
+  handle('files:read-text', (_event, request) => {
+    validateRequestObject(request, ['filePath']);
+    return performContentOperation('files:read-text', readFileTextRequest, {
+      filePath: validateOperationPath(request.filePath)
+    }, 'read');
+  });
+
+  handle('files:write-text', async (_event, request) => {
+    validateRequestObject(request, ['filePath', 'content', 'version']);
+    if (typeof request.content !== 'string'
+        || Buffer.byteLength(request.content, 'utf8') > MAX_EDITABLE_FILE_BYTES
+        || typeof request.version !== 'string'
+        || !/^"sha256:[a-f0-9]{64}"$/.test(request.version)) {
+      invalidFileRequest('The file content or version is invalid.');
+    }
+    try {
+      const result = await performContentOperation('files:write-text', saveFileTextRequest, {
+        filePath: validateOperationPath(request.filePath),
+        content: request.content,
+        version: request.version
+      }, 'write');
+      return { ok: true, result };
+    } catch (error) {
+      if (error?.code === 'FILE_CHANGED') {
+        return { ok: false, code: 'FILE_CHANGED', message: error.message };
+      }
+      throw error;
+    }
+  });
+
+  handle('files:preview-image', (_event, request) => {
+    validateRequestObject(request, ['filePath']);
+    return performContentOperation('files:preview-image', previewImageRequest, {
+      filePath: validateOperationPath(request.filePath)
+    }, 'preview');
   });
 
   handle('files:create-directory', (_event, request) => {
@@ -696,6 +849,73 @@ function registerIpc(connectionStore, {
     return { copied: true };
   });
 
+  function requireFilesPage(event) {
+    if (appState.getSnapshot().currentPage !== 'files'
+        || (event.sender.mainFrame && event.senderFrame !== event.sender.mainFrame)) {
+      invalidFileRequest('Drag and drop is only available in the file browser.');
+    }
+    return requireActiveConnection();
+  }
+
+  handle('drag:export', (event, request) => {
+    const connection = requireFilesPage(event);
+    validateRequestObject(request, ['filePaths']);
+    const filePaths = validateTransferPaths(request.filePaths);
+    if (!dragFiles || filePaths.some((file, index) => file !== request.filePaths[index])) {
+      invalidFileRequest();
+    }
+    return dragFiles.start(filePaths, connection, event.sender);
+  });
+
+  handle('drag:drop', async (event, request) => {
+    const connection = requireFilesPage(event);
+    validateRequestObject(request, ['directoryPath', 'localPaths']);
+    const directoryPath = validateOperationPath(request.directoryPath, true);
+    const { localPaths } = request;
+    if (!Array.isArray(localPaths) || !localPaths.length || localPaths.length > MAX_TRANSFER_FILES
+        || new Set(localPaths).size !== localPaths.length
+        || localPaths.some(file => typeof file !== 'string' || file.length > 32767
+          || !path.isAbsolute(file) || path.normalize(file) !== file || /[\0-\x1f\x7f]/.test(file)
+          || (process.platform === 'win32' && !/^[a-z]:\\[^:]+$/i.test(file)))) {
+      invalidFileRequest('Drop up to 100 local files.');
+    }
+    for (const file of localPaths) {
+      const stat = await fs.lstat(file).catch(() => null);
+      if (!stat?.isFile()) invalidFileRequest('Only regular files can be uploaded. Folders and links are unsupported.');
+      validateOperationName(path.basename(file));
+    }
+
+    let listing;
+    try {
+      listing = await listDirectory({ baseUrl: connection.url, token: connection.token, directoryPath });
+    } catch (error) {
+      updateConnectionAfterFileFailure(connection, error);
+      invalidFileRequest(publicFileError(error));
+    }
+    const names = new Set(listing.items.map(item => item.name));
+    const conflicts = new Set();
+    const accepted = [];
+    for (const file of localPaths) {
+      const name = path.basename(file);
+      if (names.has(name)) conflicts.add(name);
+      else accepted.push(file);
+      names.add(name);
+    }
+    if (conflicts.size) {
+      const { response } = await dialog.showMessageBox(getMainWindow(), {
+        type: 'warning', title: 'Upload conflict',
+        message: 'These names already exist or occur more than once in this drop.',
+        detail: [...conflicts].join('\n'),
+        buttons: accepted.length ? ['Cancel', 'Upload remaining files'] : ['Cancel'],
+        defaultId: 0, cancelId: 0
+      });
+      if (response !== 1 || !accepted.length) return { cancelled: true };
+    }
+    if (connection !== requireFilesPage(event)) invalidFileRequest('The server connection changed.');
+    const result = await transferManager.uploadFiles(accepted, directoryPath, connection);
+    return { ...result, skipped: localPaths.length - accepted.length };
+  });
+
   handle('transfers:start-upload', (_event, request) => {
     validateRequestObject(request, ['directoryPath']);
     const directoryPath = validateOperationPath(request.directoryPath, true);
@@ -779,10 +999,11 @@ function registerIpc(connectionStore, {
   });
 
   return Object.freeze({
-    stop() {
+    async stop() {
       activeConnection = null;
       stopHealthMonitor();
-      return transferManager.stop();
+      await transferManager.stop();
+      await dragFiles?.stop();
     }
   });
 }

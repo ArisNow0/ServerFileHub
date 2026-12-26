@@ -96,20 +96,19 @@ async function uploadFile(rootDir, directoryInput, req, maxUploadSize = 10737418
       allowMissing: true
     });
 
-    try {
-      await fsp.lstat(finalPath);
-      throw new HttpError(409, 'Файл с таким именем уже существует.');
-    } catch (error) {
-      if (error instanceof HttpError) throw error;
-      if (error.code !== 'ENOENT') throw mapFsError(error);
-    }
-
     const tempStat = await fsp.lstat(tempFile);
     if (tempStat.size > maxUploadSize) throw new HttpError(413, 'Размер файла превышает допустимый лимит.');
 
     try {
-      await fsp.rename(tempFile, finalPath);
-      tempFile = null;
+      await withDestination(finalPath, async () => {
+        if (process.platform === 'win32') {
+          await fsp.rename(tempFile, finalPath);
+          tempFile = null;
+        } else {
+          // On Ubuntu link fails atomically if the name was taken during upload.
+          await fsp.link(tempFile, finalPath);
+        }
+      });
     } catch (error) {
       throw mapFsError(error);
     }
@@ -218,7 +217,7 @@ async function copyFileExclusive(source, destination) {
   await fsp.copyFile(source, destination, fs.constants.COPYFILE_EXCL);
 }
 
-async function copyObjectRecursive(rootDir, source, destination) {
+async function copyObjectRecursive(rootDir, source, destination, onCreated) {
   resolveSafePath(rootDir, source, { allowRoot: false, allowMissing: false });
   resolveSafePath(rootDir, destination, { allowRoot: false, allowMissing: true });
   const stat = await ensureObjectSafe(rootDir, source);
@@ -230,9 +229,23 @@ async function copyObjectRecursive(rootDir, source, destination) {
   if (!stat.isDirectory()) throw new HttpError(409, 'Неподдерживаемый тип объекта.');
 
   await fsp.mkdir(destination);
+  onCreated?.();
   const entries = await fsp.readdir(source);
   for (const name of entries) {
     await copyObjectRecursive(rootDir, path.join(source, name), path.join(destination, name));
+  }
+}
+
+const reservedDestinations = new Set();
+
+async function withDestination(destination, operation) {
+  if (reservedDestinations.has(destination)) throw new HttpError(409, 'Объект назначения занят.');
+  reservedDestinations.add(destination);
+  try {
+    await ensureDestinationFree(destination);
+    return await operation();
+  } finally {
+    reservedDestinations.delete(destination);
   }
 }
 
@@ -242,18 +255,19 @@ async function copyObject(rootDir, sourceInput, destinationInput) {
   if (source === path.resolve(rootDir)) throw new HttpError(403, 'Копирование ROOT_DIR запрещено.');
 
   const sourceStat = await ensureObjectSafe(rootDir, source);
-  await ensureDestinationFree(destination);
-
   if (sourceStat.isDirectory() && isInside(source, destination)) {
     throw new HttpError(409, 'Нельзя копировать директорию внутрь самой себя.');
   }
 
-  try {
-    await copyObjectRecursive(rootDir, source, destination);
-  } catch (error) {
-    await fsp.rm(destination, { recursive: true, force: true }).catch(() => {});
-    throw mapFsError(error);
-  }
+  await withDestination(destination, async () => {
+    let created = false;
+    try {
+      await copyObjectRecursive(rootDir, source, destination, () => { created = true; });
+    } catch (error) {
+      if (created) await fsp.rm(destination, { recursive: true, force: true }).catch(() => {});
+      throw mapFsError(error);
+    }
+  });
   return { source: displayPath(rootDir, source), destination: displayPath(rootDir, destination) };
 }
 
@@ -279,11 +293,15 @@ async function moveObject(rootDir, sourceInput, destinationInput) {
   if (source === path.resolve(rootDir)) throw new HttpError(403, 'Перемещение ROOT_DIR запрещено.');
 
   const sourceStat = await ensureObjectSafe(rootDir, source);
-  await ensureDestinationFree(destination);
   if (sourceStat.isDirectory() && isInside(source, destination)) {
     throw new HttpError(409, 'Нельзя перемещать директорию внутрь самой себя.');
   }
 
+  await withDestination(destination, () => moveToFreeDestination(rootDir, source, destination, sourceStat));
+  return { source: displayPath(rootDir, source), destination: displayPath(rootDir, destination) };
+}
+
+async function moveToFreeDestination(rootDir, source, destination, sourceStat) {
   try {
     await fsp.rename(source, destination);
   } catch (error) {
@@ -296,6 +314,7 @@ async function moveObject(rootDir, sourceInput, destinationInput) {
       if (tempStat.isDirectory() !== sourceStat.isDirectory() || tempStat.isSymbolicLink()) {
         throw new Error('Не удалось проверить результат копирования.');
       }
+      await ensureDestinationFree(destination);
       await fsp.rename(temp, destination);
     } catch (copyError) {
       await fsp.rm(temp, { recursive: true, force: true }).catch(() => {});
@@ -305,11 +324,14 @@ async function moveObject(rootDir, sourceInput, destinationInput) {
     try {
       await deleteOriginalTree(rootDir, source);
     } catch (deleteError) {
-      await fsp.rm(destination, { recursive: true, force: true }).catch(() => {});
-      throw mapFsError(deleteError);
+      // Удаление могло прерваться после удаления части файлов. Копия уже опубликована.
+      throw new HttpError(
+        mapFsError(deleteError).status,
+        'Копия сохранена в месте назначения. Не удалось полностью удалить исходный объект.',
+        'MOVE_SOURCE_CLEANUP_FAILED'
+      );
     }
   }
-  return { source: displayPath(rootDir, source), destination: displayPath(rootDir, destination) };
 }
 
 module.exports = {

@@ -4,8 +4,54 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const vm = require('node:vm');
 const { normalizeServerUrl } = require('../src/main/serverClient');
 const { createConnectionStore } = require('../src/main/connectionStore');
+
+test('clicking a saved server connects by ID and updates its status', async () => {
+  const page = await fs.readFile(path.join(__dirname, '../src/renderer/pages/serverfilehub_connection.html'), 'utf8');
+  const source = await fs.readFile(path.join(__dirname, '../src/renderer/scripts/connection.js'), 'utf8');
+  const action = page.match(/<template id="saved-server-template">\s*<button[^>]+data-action="([^"]+)"/)[1];
+  const fields = new Map();
+  const get = key => {
+    if (!fields.has(key)) fields.set(key, { dataset: {}, querySelector: get });
+    return fields.get(key);
+  };
+  const button = { dataset: { action }, querySelector: get };
+  const list = get('saved-servers-list');
+  list.replaceChildren = () => {};
+  list.append = child => { list.child = child; };
+  list.querySelectorAll = () => list.child ? [list.child] : [];
+  get('saved-server-template').content = { firstElementChild: { cloneNode: () => button } };
+  const document = {
+    getElementById: get,
+    addEventListener: (type, handler) => { document[type] = handler; }
+  };
+  const state = { connectionStatus: 'disconnected' };
+  const status = () => get('[data-saved-status]').textContent;
+  const calls = [];
+  const window = {
+    serverFileHubUI: {
+      getState: () => state, subscribeState: fn => fn(state), initPage: async () => {},
+      notify() {}, navigate: async page => calls.push(page)
+    },
+    serverFileHub: {
+      getSavedConnections: async () => [{ id: 'saved-1', name: 'Server', url: 'http://localhost:3000' }],
+      connectSaved: async id => {
+        calls.push(id, status());
+        state.connectionStatus = 'connected';
+        state.serverUrl = 'http://localhost:3000';
+        return { info: {} };
+      }
+    }
+  };
+  vm.runInNewContext(source, { document, window, URL, Element: Object });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(status(), 'Disconnected');
+  await document.click({ target: { closest: () => button } });
+  assert.deepEqual(calls, ['saved-1', 'Connecting…', 'files']);
+  assert.equal(status(), 'Connected');
+});
 
 test('normalizes valid server URL', () => {
   assert.equal(normalizeServerUrl(' http://192.168.1.100:3000/ '), 'http://192.168.1.100:3000');
@@ -78,7 +124,12 @@ test('main window and preload keep Electron security boundaries', async () => {
   assert.doesNotMatch(preloadSource, /ipcRenderer\.invoke\(channel/);
   assert.match(preloadSource, /contextBridge\.exposeInMainWorld/);
   assert.match(preloadSource, /listFiles\(directoryPath\)/);
+  assert.match(preloadSource, /readTextFile\(filePath\)/);
+  assert.match(preloadSource, /saveTextFile\(filePath, content, version\)/);
+  assert.match(preloadSource, /previewImage\(filePath\)/);
+  assert.match(preloadSource, /response\.code === 'FILE_CHANGED'/);
   for (const method of [
+    'refreshServerInfo()',
     'createDirectory(directoryPath, name)',
     'createFile(directoryPath, name)',
     'renameFile(filePath, newName)',
@@ -134,11 +185,22 @@ test('integrated pages preserve their styles and use only local navigation and e
 
     const scriptSources = [...integrated.matchAll(/<script src="([^"]+)"/gi)].map((match) => match[1]);
     const expectedScripts = pageName === 'serverfilehub_files.html'
-      ? ['../scripts/common.js', '../scripts/file-browser-model.js', '../scripts/files.js']
+      ? [
+        '../scripts/common.js',
+        '../scripts/file-browser-model.js',
+        '../scripts/file-preview-model.js',
+        '../scripts/files.js'
+      ]
       : ['../scripts/common.js', `../scripts/${pageScripts[pageName]}`];
     assert.deepEqual(scriptSources.slice(-expectedScripts.length), expectedScripts);
     for (const scriptSource of expectedScripts) {
       await fs.access(path.resolve(pagesDirectory, scriptSource));
+    }
+    if (pageName === 'serverfilehub_files.html') {
+      for (const scriptSource of scriptSources.filter((source) => source.startsWith('../../../node_modules/'))) {
+        await fs.access(path.resolve(pagesDirectory, scriptSource));
+      }
+      await fs.access(path.resolve(pagesDirectory, '../styles/file-editor.css'));
     }
     for (const anchor of integrated.matchAll(/<a\b[^>]*>/gi)) {
       if (!/\bdata-route=/.test(anchor[0])) continue;
@@ -152,6 +214,7 @@ test('integrated pages preserve their styles and use only local navigation and e
   assert.match(sharedScript, /routeHandlerRegistered/);
   assert.match(sharedScript, /appStateEventsRegistered/);
   assert.match(sharedScript, /onTransfersChanged\(updateTransferCount\)/);
+  assert.match(sharedScript, /setNavigationGuard/);
 
   const filesScript = await fs.readFile(path.join(scriptsDirectory, 'files.js'), 'utf8');
   assert.match(filesScript, /window\.serverFileHub\.listFiles\(directoryPath\)/);
@@ -167,6 +230,15 @@ test('integrated pages preserve their styles and use only local navigation and e
   for (const operation of operationMethods) {
     assert.ok(filesScript.includes(`window.serverFileHub.${operation}(`), `${operation} is not connected`);
   }
+  for (const operation of ['readTextFile', 'saveTextFile', 'previewImage']) {
+    assert.ok(filesScript.includes(`window.serverFileHub.${operation}(`), `${operation} is not connected`);
+  }
+  assert.match(filesScript, /createUnsavedChangesGuard/);
+  assert.match(filesScript, /beforeunload/);
+  assert.match(filesScript, /prism\.highlight/);
+  assert.match(filesScript, /event\.key\.toLowerCase\(\) === 's'/);
+  assert.match(filesScript, /image\.src = `data:/);
+  assert.match(filesScript, /function imageStep\(direction\)/);
   assert.doesNotMatch(filesScript, /\bfetch\s*\(|Authorization|localStorage|sessionStorage/);
   assert.doesNotMatch(filesScript, /server\.js|build\.tar\.gz|demo items/);
   assert.match(filesScript, /requestAnimationFrame/);
@@ -176,4 +248,18 @@ test('integrated pages preserve their styles and use only local navigation and e
   assert.doesNotMatch(transfersScript, /\bfetch\s*\(|Authorization|localStorage|sessionStorage/);
   assert.match(transfersScript, /window\.serverFileHub\.onTransfersChanged/);
   assert.match(transfersScript, /textContent = transfer\.name|transfer\.name\)/);
+
+  const overviewPage = await fs.readFile(
+    path.join(pagesDirectory, 'serverfilehub_server_overview.html'),
+    'utf8'
+  );
+  const overviewScript = await fs.readFile(
+    path.join(scriptsDirectory, 'server-overview.js'),
+    'utf8'
+  );
+  assert.doesNotMatch(overviewPage, /AMD EPYC|prod-ubuntu-01|11\.4 \/ 32\.0 GB|84\.2 MB\/s|Demo uptime/);
+  assert.match(overviewPage, /Not available/);
+  assert.match(overviewScript, /subscribeState/);
+  assert.match(overviewScript, /refreshServerInfo/);
+  assert.doesNotMatch(overviewScript, /setInterval/);
 });

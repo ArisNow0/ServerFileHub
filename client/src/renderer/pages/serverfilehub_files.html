@@ -143,13 +143,15 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
   <link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500&amp;display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/css2?family=Space+Mono&amp;display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <link href="../../../node_modules/prismjs/themes/prism-tomorrow.min.css" rel="stylesheet">
+  <link href="../styles/file-editor.css" rel="stylesheet">
   <style>
     .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
     [hidden] { display: none !important; }
   </style>
 </head>
 <body class="bg-dark-surface text-dark-on-surface font-body antialiased selection:bg-accent/30 selection:text-dark-on-surface">
-  <div class="min-h-[1024px] flex flex-col bg-dark-surface" data-stitch-vh="min-h-[1024px]===min-h-screen">
+  <div class="h-screen flex flex-col bg-dark-surface">
     <!-- Main App Shell -->
     <div class="flex-1 flex min-h-0">
       <!-- Left Sidebar -->
@@ -224,7 +226,6 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
 
       <!-- Workspace Area -->
       <main class="flex-1 flex flex-col min-w-0 bg-dark-surface">
-        <div class="px-gutter-xl py-gutter-xs border-b border-dark-outline-variant bg-dark-surface-container text-dark-on-surface-variant font-body text-body-sm">Live server directory browsing and file operations. Transfer progress is available on the Transfers page.</div>
         <!-- Top Toolbar -->
         <div class="h-14 px-gutter-xl border-b border-dark-outline-variant flex items-center justify-between gap-gutter-lg shrink-0">
           <!-- Breadcrumbs -->
@@ -268,7 +269,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
         </div>
 
         <!-- File List / Grid Container -->
-        <div class="flex-1 p-gutter-xl overflow-y-auto relative">
+        <div id="file-browser" class="flex-1 p-gutter-xl overflow-y-auto relative">
           <!-- List View -->
           <div id="list-view" data-component-id="table-selectable" data-component-type="table" data-component-variant="selectable" class="w-full rounded-lg border border-dark-outline-variant bg-dark-surface-container-low overflow-hidden">
             <table class="w-full text-left border-collapse">
@@ -336,10 +337,89 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
         <!-- Status Footer Bar -->
         <footer class="h-8 px-gutter-xl border-t border-dark-outline-variant bg-dark-surface-container-low flex items-center justify-between text-dark-on-surface-variant">
           <span id="status-count" data-design-text-token="body-sm" class="font-body text-body-sm tabular-nums">Loading directory…</span>
-          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm">Right-click any row for actions • Double-click folder to open</span>
+          <span id="drop-hint" hidden role="status"></span>
+          <span id="drag-progress" hidden role="status"></span>
+          <button id="cancel-drag" type="button" hidden>Cancel preparation</button>
+          <span id="browser-help" data-design-text-token="mono-sm" class="font-mono text-mono-sm">Drop files to upload • Drag the desktop icon to Windows</span>
         </footer>
       </main>
     </div>
+  </div>
+
+  <div id="file-preview-modal" hidden class="fixed inset-0 z-40 flex flex-col bg-dark-surface">
+    <header class="min-h-16 px-gutter-lg py-gutter-sm border-b border-dark-outline-variant bg-dark-surface-container flex flex-wrap items-center gap-gutter-md">
+      <button type="button" data-action="close-preview" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-md bg-dark-surface-container-high border border-dark-outline-variant text-dark-on-surface font-label text-label-lg">
+        <span class="material-symbols-outlined text-[18px]">arrow_back</span>
+        <span>Files</span>
+      </button>
+      <div class="min-w-40 flex-1">
+        <h2 id="preview-file-name" data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface truncate">Opening file…</h2>
+        <p id="preview-file-path" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-on-surface-variant truncate"></p>
+      </div>
+      <div id="editor-tools" hidden class="flex items-center gap-gutter-sm">
+        <span id="preview-language" data-design-text-token="label-sm" class="font-label text-label-sm text-dark-on-surface-variant"></span>
+        <span id="preview-unsaved-state" data-design-text-token="label-sm" class="font-label text-label-sm text-warning"></span>
+        <button id="save-file-button" type="button" data-action="save-file" class="px-gutter-md py-gutter-xs rounded-md bg-accent text-on-accent font-label text-label-lg">Save</button>
+      </div>
+      <div id="image-tools" hidden class="flex flex-wrap items-center gap-gutter-xs">
+        <button type="button" data-action="previous-image" aria-label="Previous image" class="preview-tool-button">‹</button>
+        <button type="button" data-action="next-image" aria-label="Next image" class="preview-tool-button">›</button>
+        <button type="button" data-action="zoom-out" aria-label="Zoom out" class="preview-tool-button">−</button>
+        <button type="button" data-action="zoom-in" aria-label="Zoom in" class="preview-tool-button">+</button>
+        <button type="button" data-action="fit-image" class="preview-tool-button">Fit</button>
+        <button type="button" data-action="actual-image" class="preview-tool-button">100%</button>
+        <button type="button" data-action="rotate-image-left" aria-label="Rotate counterclockwise" class="preview-tool-button">↶</button>
+        <button type="button" data-action="rotate-image-right" aria-label="Rotate clockwise" class="preview-tool-button">↷</button>
+      </div>
+      <div class="flex flex-wrap items-center gap-gutter-xs">
+        <button type="button" data-action="preview-file-command" data-command="Download" class="preview-tool-button">Download</button>
+        <button type="button" data-action="preview-file-command" data-command="Copy" class="preview-tool-button">Copy</button>
+        <button type="button" data-action="preview-file-command" data-command="Move" class="preview-tool-button">Move</button>
+        <button type="button" data-action="preview-file-command" data-command="Rename" class="preview-tool-button">Rename</button>
+        <button type="button" data-action="preview-file-command" data-command="Delete" class="preview-tool-button text-danger">Delete</button>
+      </div>
+    </header>
+    <div id="editor-conflict" hidden class="px-gutter-lg py-gutter-sm border-b border-warning/50 bg-warning/10 text-dark-on-surface flex items-center justify-between gap-gutter-md">
+      <span data-design-text-token="body-sm" class="font-body text-body-sm">This file changed on the server. Your edits are preserved locally until you choose an action.</span>
+      <button type="button" data-action="reload-editor" class="preview-tool-button">Reload server version</button>
+    </div>
+    <div id="preview-loading" class="flex-1 flex items-center justify-center text-dark-on-surface-variant">Loading file…</div>
+    <div id="preview-error" hidden class="flex-1 flex flex-col items-center justify-center gap-gutter-md text-dark-on-surface-variant">
+      <span id="preview-error-message" role="alert">Could not load this file.</span>
+      <div class="flex gap-gutter-sm">
+        <button type="button" data-action="retry-preview" class="preview-tool-button">Retry</button>
+        <button type="button" data-action="download-preview-file" class="preview-tool-button">Download</button>
+      </div>
+    </div>
+    <div id="editor-surface" hidden>
+      <pre id="editor-highlight" aria-hidden="true"><code id="editor-highlight-code"></code></pre>
+      <textarea id="editor-content" aria-label="File contents" autocomplete="off" autocapitalize="off" spellcheck="false" wrap="off"></textarea>
+    </div>
+    <section id="image-preview-panel" hidden class="flex-1 min-h-0 flex flex-col">
+      <div id="image-viewport">
+        <img id="preview-image" alt="">
+      </div>
+      <div class="px-gutter-lg py-gutter-sm border-t border-dark-outline-variant bg-dark-surface-container text-dark-on-surface-variant font-body text-body-sm flex items-center gap-gutter-lg">
+        <span id="image-format">Format: —</span>
+        <span id="image-dimensions">Dimensions: —</span>
+        <span id="image-size">Size: —</span>
+        <span id="image-zoom">100%</span>
+      </div>
+    </section>
+  </div>
+
+  <div id="unsaved-dialog" hidden class="fixed inset-0 z-[60] bg-dark-surface-container-lowest/70 flex items-center justify-center p-gutter-lg">
+    <section role="dialog" aria-modal="true" aria-labelledby="unsaved-dialog-title" class="w-[min(32rem,100%)] p-gutter-xl rounded-lg bg-dark-surface-container-high border border-dark-outline-variant shadow-2xl flex flex-col gap-gutter-lg">
+      <div>
+        <h2 id="unsaved-dialog-title" data-design-text-token="headline-md" class="font-headline text-headline-md text-dark-on-surface">Unsaved changes</h2>
+        <p class="mt-gutter-sm font-body text-body-md text-dark-on-surface-variant">Save your changes before leaving this file?</p>
+      </div>
+      <div class="flex items-center justify-end gap-gutter-sm">
+        <button type="button" data-action="stay-in-editor" class="px-gutter-md py-gutter-xs rounded-md bg-dark-surface-container border border-dark-outline-variant text-dark-on-surface font-label text-label-lg">Stay</button>
+        <button type="button" data-action="discard-editor" class="px-gutter-md py-gutter-xs rounded-md bg-dark-surface-container border border-dark-outline-variant text-dark-on-surface font-label text-label-lg">Discard</button>
+        <button type="button" data-action="save-and-leave-editor" class="px-gutter-lg py-gutter-xs rounded-md bg-accent text-on-accent font-label text-label-lg">Save changes</button>
+      </div>
+    </section>
   </div>
 
   <!-- File Operation Modal -->
@@ -373,8 +453,22 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
     <span id="toast-text" data-design-text-token="body-sm" class="font-body text-body-sm"></span>
   </div>
 
+  <script src="../../../node_modules/prismjs/components/prism-core.min.js"></script>
+  <script src="../../../node_modules/prismjs/components/prism-clike.min.js"></script>
+  <script src="../../../node_modules/prismjs/components/prism-markup.min.js"></script>
+  <script src="../../../node_modules/prismjs/components/prism-css.min.js"></script>
+  <script src="../../../node_modules/prismjs/components/prism-javascript.min.js"></script>
+  <script src="../../../node_modules/prismjs/components/prism-typescript.min.js"></script>
+  <script src="../../../node_modules/prismjs/components/prism-json.min.js"></script>
+  <script src="../../../node_modules/prismjs/components/prism-python.min.js"></script>
+  <script src="../../../node_modules/prismjs/components/prism-markdown.min.js"></script>
+  <script src="../../../node_modules/prismjs/components/prism-yaml.min.js"></script>
+  <script src="../../../node_modules/prismjs/components/prism-c.min.js"></script>
+  <script src="../../../node_modules/prismjs/components/prism-cpp.min.js"></script>
+  <script src="../../../node_modules/prismjs/components/prism-ini.min.js"></script>
   <script src="../scripts/common.js"></script>
   <script src="../scripts/file-browser-model.js"></script>
+  <script src="../scripts/file-preview-model.js"></script>
   <script src="../scripts/files.js"></script>
 
 </body></html>

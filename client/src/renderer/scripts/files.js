@@ -1,6 +1,7 @@
 (() => {
   const model = window.serverFileHubFileModel;
-  if (!model) {
+  const previewModel = window.serverFileHubFilePreviewModel;
+  if (!model || !previewModel) {
     window.serverFileHubUI.notify('The file browser could not be initialized.', 'error');
     return;
   }
@@ -17,9 +18,12 @@
     pendingPath: null,
     requestId: 0,
     inFlight: new Map(),
+    previewInFlight: new Map(),
     modalOperation: null,
     operationPending: false,
-    refreshedUploadIds: new Set()
+    refreshedUploadIds: new Set(),
+    preview: null,
+    unsavedPrompt: null
   };
   const sortLabels = {
     name: 'Name',
@@ -28,6 +32,17 @@
     type: 'Type'
   };
   let renderVersion = 0;
+  const browser = document.getElementById('file-browser');
+  const dropHint = document.getElementById('drop-hint');
+  const dragProgress = document.getElementById('drag-progress');
+  const cancelDrag = document.getElementById('cancel-drag');
+  const browserHelp = document.getElementById('browser-help');
+  const dropUploads = new Set();
+  let nativeTransfers = [];
+  let dragged = null;
+  let dragGhost = null;
+  let highlighted = null;
+  let suppressClick = false;
 
   function visibleItems() {
     return model.sortItems(
@@ -63,6 +78,18 @@
     const element = document.createElement(grid ? 'div' : 'tr');
     element.dataset.name = item.name;
     element.dataset.action = 'select-file';
+    element.dataset.type = item.type;
+    if (item.type === 'directory') element.dataset.dropDirectory = itemPath(item);
+    let exportHandle;
+    if (item.type === 'file') {
+      exportHandle = document.createElement('button');
+      exportHandle.type = 'button';
+      exportHandle.draggable = true;
+      exportHandle.dataset.dragFile = itemPath(item);
+      exportHandle.append(createIcon('desktop_windows', 'text-accent', 'text-[17px]'));
+      exportHandle.title = 'Drag to Windows Explorer or Desktop';
+      exportHandle.setAttribute('aria-label', exportHandle.title);
+    }
     element.tabIndex = 0;
     setItemSelectionAppearance(element, item, grid);
 
@@ -81,6 +108,7 @@
       size.className = 'font-mono text-mono-sm text-dark-on-surface-variant tabular-nums';
       size.textContent = item.type === 'directory' ? '—' : model.formatSize(item.size);
       element.append(size);
+      if (exportHandle) element.append(exportHandle);
       return element;
     }
 
@@ -94,6 +122,7 @@
     name.className = 'font-body text-body-md text-dark-on-surface';
     name.textContent = item.name;
     nameContent.append(name);
+    if (exportHandle) nameContent.append(exportHandle);
     nameCell.append(nameContent);
     element.append(nameCell);
 
@@ -124,6 +153,25 @@
     typeCell.append(type);
     element.append(typeCell);
     return element;
+  }
+
+  function createParentEntry(grid) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.action = 'navigate-path';
+    button.dataset.path = parentPath();
+    button.dataset.parentEntry = 'true';
+    button.className = grid ? 'parent-entry parent-grid' : 'parent-entry';
+    button.title = 'Open parent folder';
+    button.setAttribute('aria-label', button.title);
+    button.append(createIcon('folder', 'text-accent', grid ? 'text-[36px]' : 'text-[18px]'), '..');
+    if (grid) return button;
+    const row = document.createElement('tr');
+    const cell = document.createElement('td');
+    cell.colSpan = 4;
+    cell.append(button);
+    row.append(cell);
+    return row;
   }
 
   function renderBreadcrumbs() {
@@ -173,6 +221,8 @@
   }
 
   function renderStatus(filtered) {
+    browser.dataset.dropDisabled = state.pendingPath || state.preview || state.modalOperation
+      || state.operationPending ? 'true' : '';
     const selectedVisible = filtered.reduce(
       (count, item) => count + Number(state.selection.has(item.name)),
       0
@@ -184,6 +234,7 @@
   }
 
   function render() {
+    browser.dataset.dropDirectory = state.currentPath;
     const filtered = visibleItems();
     const tbody = document.getElementById('file-table-body');
     const grid = document.getElementById('grid-view');
@@ -192,6 +243,7 @@
     const version = ++renderVersion;
     (list ? grid : tbody).replaceChildren();
     target.replaceChildren();
+    if (state.currentPath !== '/') target.append(createParentEntry(!list));
     renderBreadcrumbs();
     updateSortHeaders();
     renderStatus(filtered);
@@ -352,12 +404,421 @@
     return model.childPath(state.currentPath, item.name);
   }
 
+  function formatPreviewSize(size) {
+    return Number.isFinite(size) && size >= 0 ? model.formatSize(size) : '—';
+  }
+
+  function deduplicatedPreviewRequest(filePath, request) {
+    const existing = state.previewInFlight.get(filePath);
+    if (existing) return existing;
+    const pending = Promise.resolve().then(request).finally(() => {
+      if (state.previewInFlight.get(filePath) === pending) state.previewInFlight.delete(filePath);
+    });
+    state.previewInFlight.set(filePath, pending);
+    return pending;
+  }
+
+  function currentPreviewItems() {
+    return model.sortItems(state.items, 'name', 'asc')
+      .filter((item) => item.type === 'file' && previewModel.classifyFile(item.name).kind === 'image');
+  }
+
+  function updateEditorHighlight() {
+    const preview = state.preview;
+    const code = document.getElementById('editor-highlight-code');
+    const pre = document.getElementById('editor-highlight');
+    if (!preview || preview.mode !== 'text') {
+      code.textContent = '';
+      return;
+    }
+    const language = preview.language;
+    code.className = `language-${language}`;
+    pre.className = `language-${language}`;
+    const prism = window.Prism;
+    if (language !== 'plain' && prism?.languages?.[language]) {
+      code.innerHTML = prism.highlight(preview.content, prism.languages[language], language);
+    } else {
+      code.textContent = preview.content;
+    }
+  }
+
+  function updateImageTransform() {
+    const preview = state.preview;
+    if (!preview || preview.mode !== 'image') return;
+    const image = document.getElementById('preview-image');
+    image.style.transform = `translate(calc(-50% + ${preview.offsetX}px), calc(-50% + ${preview.offsetY}px)) rotate(${preview.rotation}deg) scale(${preview.zoom})`;
+    document.getElementById('image-zoom').textContent = `${Math.round(preview.zoom * 100)}%`;
+  }
+
+  function renderPreview() {
+    const preview = state.preview;
+    const modal = document.getElementById('file-preview-modal');
+    modal.hidden = !preview;
+    browser.dataset.dropDisabled = preview || state.pendingPath ? 'true' : '';
+    if (!preview) return;
+
+    document.getElementById('preview-file-name').textContent = preview.item.name;
+    document.getElementById('preview-file-path').textContent = preview.path;
+    document.getElementById('preview-loading').hidden = preview.status !== 'loading';
+    document.getElementById('preview-error').hidden = preview.status !== 'error';
+    document.getElementById('preview-error-message').textContent = preview.error || 'Could not load this file.';
+    document.getElementById('editor-conflict').hidden = !preview.conflict;
+    document.getElementById('editor-tools').hidden = preview.mode !== 'text' || preview.status !== 'ready';
+    document.getElementById('image-tools').hidden = preview.mode !== 'image' || preview.status !== 'ready';
+    document.getElementById('editor-surface').hidden = preview.mode !== 'text' || preview.status !== 'ready';
+    document.getElementById('image-preview-panel').hidden = preview.mode !== 'image' || preview.status !== 'ready';
+    const copyButton = modal.querySelector('[data-command="Copy"]');
+    copyButton.textContent = preview.mode === 'image' ? 'Copy image' : 'Copy';
+    copyButton.disabled = preview.mode === 'image' && preview.status !== 'ready';
+
+    if (preview.mode === 'text') {
+      const editor = document.getElementById('editor-content');
+      if (editor.value !== preview.content) editor.value = preview.content;
+      editor.disabled = preview.status !== 'ready' || preview.saving || preview.readOnly;
+      document.getElementById('preview-language').textContent = preview.label
+        + (preview.readOnly ? ' • Read only' : '');
+      document.getElementById('preview-unsaved-state').textContent = preview.dirty ? 'Unsaved' : '';
+      const saveButton = document.getElementById('save-file-button');
+      saveButton.disabled = preview.status !== 'ready' || preview.saving || preview.readOnly || !preview.dirty;
+      saveButton.textContent = preview.saving ? 'Saving…' : 'Save';
+      updateEditorHighlight();
+    }
+
+    if (preview.mode === 'image') {
+      const items = currentPreviewItems();
+      const index = items.findIndex((item) => item.name === preview.item.name);
+      document.querySelector('[data-action="previous-image"]').disabled = index <= 0;
+      document.querySelector('[data-action="next-image"]').disabled = index < 0 || index >= items.length - 1;
+      updateImageTransform();
+    }
+  }
+
+  function askUnsavedChanges() {
+    return new Promise((resolve) => {
+      state.unsavedPrompt = resolve;
+      const dialog = document.getElementById('unsaved-dialog');
+      dialog.hidden = false;
+      dialog.querySelector('[data-action="stay-in-editor"]').focus();
+    });
+  }
+
+  function resolveUnsavedPrompt(choice) {
+    const resolve = state.unsavedPrompt;
+    if (!resolve) return;
+    state.unsavedPrompt = null;
+    document.getElementById('unsaved-dialog').hidden = true;
+    if (choice === 'discard' && state.preview?.mode === 'text') {
+      state.preview.content = state.preview.originalContent;
+      state.preview.dirty = false;
+      renderPreview();
+    }
+    resolve(choice);
+  }
+
+  async function savePreview() {
+    const preview = state.preview;
+    if (!preview || preview.mode !== 'text' || preview.status !== 'ready') return false;
+    if (!preview.dirty) return true;
+    if (preview.saving || preview.readOnly) return false;
+    preview.saving = true;
+    renderPreview();
+    try {
+      const result = await window.serverFileHub.saveTextFile(
+        preview.path,
+        preview.content,
+        preview.version
+      );
+      if (state.preview !== preview) return false;
+      preview.version = result.version;
+      preview.originalContent = preview.content;
+      preview.dirty = false;
+      preview.conflict = false;
+      void loadDirectory(state.currentPath);
+      window.serverFileHubUI.notify('File saved on the server.', 'success');
+      return true;
+    } catch (error) {
+      if (error?.code === 'FILE_CHANGED') {
+        preview.conflict = true;
+        renderPreview();
+      }
+      window.serverFileHubUI.notify(error.message || 'Could not save the file.', 'error', {
+        persistent: true
+      });
+      return false;
+    } finally {
+      preview.saving = false;
+      if (state.preview === preview) renderPreview();
+    }
+  }
+
+  const canLeavePreview = previewModel.createUnsavedChangesGuard({
+    isDirty: () => Boolean(state.preview?.dirty),
+    ask: askUnsavedChanges,
+    save: savePreview
+  });
+
+  async function closePreview() {
+    if (!state.preview) return true;
+    if (!await canLeavePreview()) return false;
+    state.preview = null;
+    const image = document.getElementById('preview-image');
+    image.removeAttribute('src');
+    image.style.transform = '';
+    document.getElementById('editor-content').value = '';
+    renderPreview();
+    return true;
+  }
+
+  function updateImageFit() {
+    const preview = state.preview;
+    const image = document.getElementById('preview-image');
+    const viewport = document.getElementById('image-viewport');
+    if (!preview || preview.mode !== 'image' || !preview.width || !preview.height
+        || !viewport.clientWidth || !viewport.clientHeight) return;
+    const rotated = Math.abs(preview.rotation % 180) === 90;
+    const width = rotated ? preview.height : preview.width;
+    const height = rotated ? preview.width : preview.height;
+    const availableWidth = Math.max(1, viewport.clientWidth - 32);
+    const availableHeight = Math.max(1, viewport.clientHeight - 32);
+    preview.zoom = Math.min(8, availableWidth / width, availableHeight / height);
+    preview.fit = true;
+    preview.offsetX = 0;
+    preview.offsetY = 0;
+    updateImageTransform();
+    image.style.width = `${preview.width}px`;
+    image.style.height = `${preview.height}px`;
+  }
+
+  function setPreviewError(preview, error) {
+    if (state.preview !== preview) return;
+    preview.status = 'error';
+    preview.error = error?.message || 'Could not load this file.';
+    renderPreview();
+  }
+
+  async function loadTextPreview(preview) {
+    try {
+      const result = await deduplicatedPreviewRequest(
+        preview.path,
+        () => window.serverFileHub.readTextFile(preview.path)
+      );
+      if (state.preview !== preview) return;
+      preview.content = result.content;
+      preview.originalContent = result.content;
+      preview.version = result.version;
+      preview.readOnly = result.writable === false;
+      preview.status = 'ready';
+      renderPreview();
+      document.getElementById('editor-content').focus();
+    } catch (error) {
+      setPreviewError(preview, error);
+    }
+  }
+
+  async function loadImagePreview(preview) {
+    try {
+      const result = await deduplicatedPreviewRequest(
+        preview.path,
+        () => window.serverFileHub.previewImage(preview.path)
+      );
+      if (state.preview !== preview) return;
+      if (!result || result.path !== preview.path
+          || !/^image\/(?:png|jpeg|gif|webp|bmp|svg\+xml)$/.test(result.mimeType)
+          || !Number.isSafeInteger(result.size) || result.size < 0 || result.size > 8 * 1024 * 1024
+          || typeof result.base64 !== 'string'
+          || !/^[A-Za-z0-9+/]*={0,2}$/.test(result.base64)) {
+        throw new Error('The server returned an invalid image preview.');
+      }
+
+      const image = document.getElementById('preview-image');
+      preview.mimeType = result.mimeType;
+      preview.size = result.size;
+      image.alt = preview.item.name;
+      image.onload = () => {
+        if (state.preview !== preview) return;
+        preview.status = 'ready';
+        preview.width = image.naturalWidth;
+        preview.height = image.naturalHeight;
+        document.getElementById('image-format').textContent = `Format: ${result.mimeType}`;
+        document.getElementById('image-dimensions').textContent = `Dimensions: ${preview.width} × ${preview.height}`;
+        document.getElementById('image-size').textContent = `Size: ${formatPreviewSize(result.size)}`;
+        renderPreview();
+        requestAnimationFrame(() => {
+          if (state.preview !== preview || !preview.fit) return;
+          updateImageFit();
+          renderPreview();
+        });
+      };
+      image.onerror = () => setPreviewError(preview, new Error('The image data could not be displayed.'));
+      image.src = `data:${result.mimeType};base64,${result.base64}`;
+      renderPreview();
+    } catch (error) {
+      setPreviewError(preview, error);
+    }
+  }
+
+  async function downloadFile(filePath, name) {
+    try {
+      const result = await window.serverFileHub.startDownloads([filePath]);
+      if (result.cancelled) return;
+      window.serverFileHubUI.notify(
+        result.transferIds.length ? `${name} added to Transfers.` : 'No download was started.',
+        'success'
+      );
+    } catch (error) {
+      window.serverFileHubUI.notify(error.message || 'Could not download the file.', 'error');
+    }
+  }
+
+  async function openFile(item) {
+    if (!item || item.type !== 'file') return;
+    const filePath = itemPath(item);
+    if (state.preview?.path === filePath && state.preview.status !== 'error') return;
+    const classification = previewModel.classifyFile(item.name);
+    if (classification.kind === 'unknown') {
+      if (window.confirm(`Preview is not available for ${item.name}. Download it instead?`)) {
+        await downloadFile(filePath, item.name);
+      }
+      return;
+    }
+    if (state.preview?.dirty && !await canLeavePreview()) return;
+
+    const preview = {
+      item,
+      path: filePath,
+      mode: classification.kind,
+      status: 'loading',
+      dirty: false,
+      saving: false,
+      error: '',
+      content: '',
+      originalContent: '',
+      offsetX: 0,
+      offsetY: 0,
+      rotation: 0,
+      zoom: 1,
+      fit: true
+    };
+    if (classification.kind === 'text') Object.assign(preview, classification);
+    state.preview = preview;
+    const image = document.getElementById('preview-image');
+    image.removeAttribute('src');
+    renderPreview();
+
+    if (preview.mode === 'text') await loadTextPreview(preview);
+    else await loadImagePreview(preview);
+  }
+
+  async function retryPreview() {
+    const preview = state.preview;
+    if (!preview) return;
+    preview.status = 'loading';
+    preview.error = '';
+    if (preview.mode === 'image') document.getElementById('preview-image').removeAttribute('src');
+    renderPreview();
+    if (preview.mode === 'text') await loadTextPreview(preview);
+    else await loadImagePreview(preview);
+  }
+
+  async function reloadTextFromServer() {
+    const preview = state.preview;
+    if (!preview || preview.mode !== 'text' || !await canLeavePreview()) return;
+    preview.status = 'loading';
+    preview.conflict = false;
+    preview.error = '';
+    renderPreview();
+    await loadTextPreview(preview);
+  }
+
+  function imageStep(direction) {
+    const items = currentPreviewItems();
+    const currentIndex = items.findIndex((item) => item.name === state.preview?.item.name);
+    const next = items[currentIndex + direction];
+    if (next) void openFile(next);
+  }
+
+  async function copyPreviewImage() {
+    const preview = state.preview;
+    if (preview?.mode !== 'image' || preview.status !== 'ready') return;
+    try {
+      const image = document.getElementById('preview-image');
+      const canvas = document.createElement('canvas');
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      canvas.getContext('2d').drawImage(image, 0, 0);
+      const png = new Promise((resolve, reject) => {
+        canvas.toBlob((blob) => {
+          if (blob) resolve(blob);
+          else reject(new Error('Could not encode the image.'));
+        }, 'image/png');
+      });
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+      window.serverFileHubUI.notify('Image copied to clipboard.', 'success');
+    } catch {
+      window.serverFileHubUI.notify('Could not copy the image to the clipboard.', 'error');
+    }
+  }
+
+  async function handlePreviewFileCommand(command) {
+    const preview = state.preview;
+    if (!preview) return;
+    if (command === 'Copy' && preview.mode === 'image') {
+      await copyPreviewImage();
+      return;
+    }
+    if (command === 'Download') {
+      await downloadFile(preview.path, preview.item.name);
+      return;
+    }
+    if (!await canLeavePreview()) return;
+    const item = preview.item;
+    state.selection = new Set([item.name]);
+    state.anchorName = item.name;
+    updateSelectionView();
+    if (command === 'Rename') {
+      if (await closePreview()) openOperationModal('rename', item);
+      return;
+    }
+    if (command === 'Copy' || command === 'Move') {
+      if (await closePreview()) openOperationModal(command.toLowerCase(), item);
+      return;
+    }
+    if (command === 'Delete') {
+      if (await closePreview()) await runDelete();
+    }
+  }
+
+  function changeImageZoom(multiplier, event = null) {
+    const preview = state.preview;
+    if (preview?.mode !== 'image' || preview.status !== 'ready') return;
+    const zoom = Math.max(0.1, Math.min(8, preview.zoom * multiplier));
+    if (event && zoom !== preview.zoom) {
+      const bounds = imageViewport.getBoundingClientRect();
+      const x = event.clientX - bounds.left - bounds.width / 2;
+      const y = event.clientY - bounds.top - bounds.height / 2;
+      const ratio = zoom / preview.zoom;
+      preview.offsetX = x + (preview.offsetX - x) * ratio;
+      preview.offsetY = y + (preview.offsetY - y) * ratio;
+    }
+    preview.fit = false;
+    preview.zoom = zoom;
+    updateImageTransform();
+  }
+
+  function rotateImage(degrees) {
+    const preview = state.preview;
+    if (!preview || preview.mode !== 'image') return;
+    preview.rotation = (preview.rotation + degrees + 360) % 360;
+    if (preview.fit) updateImageFit();
+    else updateImageTransform();
+  }
+
   function updateContextMenu() {
     const items = selectedItems();
     const supported = items.length > 0 && items.every((item) => ['file', 'directory'].includes(item.type));
     const single = items.length === 1;
     const availability = {
-      Open: single && items[0].type === 'directory',
+      Open: single && ['directory', 'file'].includes(items[0].type),
       'Copy Path': single,
       Download: items.length > 0 && items.every((item) => item.type === 'file'),
       Rename: single && supported,
@@ -450,20 +911,82 @@
     return separator <= 0 ? '/' : filePath.slice(0, separator);
   }
 
+  function updateDragProgress(transfers) {
+    for (const transfer of transfers) {
+      if (!dropUploads.has(transfer.id) || ['active', 'queued'].includes(transfer.status)) continue;
+      dropUploads.delete(transfer.id);
+      const message = transfer.status === 'completed'
+        ? `Uploaded ${transfer.serverPath}` : `${transfer.name}: ${transfer.error || 'Upload cancelled.'}`;
+      window.serverFileHubUI.notify(message, transfer.status === 'completed' ? 'success' : 'warning');
+    }
+    if (!nativeTransfers.length) return;
+    const jobs = transfers.filter(transfer => nativeTransfers.includes(transfer.id));
+    const running = jobs.filter(job => ['queued', 'active'].includes(job.status));
+    cancelDrag.hidden = !running.length;
+    if (running.length) {
+      const bytes = jobs.reduce((total, job) => total + job.transferredBytes, 0);
+      dragProgress.textContent = `Preparing for Windows • ${formatPreviewSize(bytes)}`;
+      return;
+    }
+    const failed = jobs.find(job => job.status !== 'completed');
+    const ready = jobs.length === nativeTransfers.length && !failed;
+    nativeTransfers = [];
+    dragProgress.hidden = true;
+    browserHelp.hidden = false;
+    window.serverFileHubUI.notify(ready ? 'Ready. Drag the desktop icon again to Windows Explorer or Desktop.'
+      : failed?.error || 'Preparation cancelled.', ready ? 'success' : 'warning');
+  }
+
+  window.serverFileHub.onDragResult(async (channel, result) => {
+    if (result.error) {
+      window.serverFileHubUI.notify(result.error, 'error');
+      return;
+    }
+    if (result.cancelled || result.started) return;
+    if (channel === 'drag:drop') {
+      for (const id of result.transferIds) dropUploads.add(id);
+      const skipped = result.skipped ? ` ${result.skipped} skipped.` : '';
+      window.serverFileHubUI.notify(`${result.transferIds.length} uploads added to Transfers.${skipped}`, 'info');
+    } else {
+      nativeTransfers = result.transferIds;
+      dragProgress.textContent = 'Preparing for Windows…';
+      dragProgress.hidden = false;
+      browserHelp.hidden = true;
+      cancelDrag.hidden = false;
+    }
+    try {
+      handleTransferSnapshot(await window.serverFileHub.getTransfers());
+    } catch {
+      window.serverFileHubUI.notify('Could not read transfer status.', 'error');
+    }
+  });
+
+  cancelDrag.addEventListener('click', () => {
+    void Promise.all(nativeTransfers.map(id => window.serverFileHub.cancelTransfer(id)))
+      .catch(() => window.serverFileHubUI.notify('Could not cancel preparation.', 'error'));
+  });
+
   function handleTransferSnapshot(transfers) {
     if (!Array.isArray(transfers)) return;
+    updateDragProgress(transfers);
+    let refresh = false;
     for (const transfer of transfers) {
       if (!transfer || typeof transfer.id !== 'string') continue;
       if (transfer.direction !== 'upload' || transfer.status !== 'completed'
           || state.refreshedUploadIds.has(transfer.id)) continue;
       if (serverParentPath(transfer.serverPath || '') !== state.currentPath) continue;
       state.refreshedUploadIds.add(transfer.id);
-      void loadDirectory(state.currentPath);
+      refresh = true;
     }
+    if (refresh) void refreshAfterOperation();
   }
 
   async function refreshAfterOperation() {
     if (window.serverFileHubUI.getState().connectionStatus !== 'connected') return false;
+    const current = state.currentPath;
+    const pending = state.inFlight.get(current);
+    if (pending) await pending;
+    if (state.currentPath !== current || state.pendingPath) return true;
     return loadDirectory(state.currentPath);
   }
 
@@ -517,21 +1040,37 @@
     }
   }
 
-  async function runTransfer(action, destinationDirectory) {
+  async function runTransfer(action, destinationDirectory, droppedItems = null) {
     if (state.operationPending) return;
-    const items = selectedItems();
+    const items = droppedItems || selectedItems();
     if (!items.length) return;
     state.operationPending = true;
+    browser.dataset.dropDisabled = 'true';
     updateContextMenu();
-    const sourcePaths = items.map(itemPath);
+    const sourceDirectory = state.currentPath;
+    let sourcePaths = items.map(itemPath);
     try {
+      if (droppedItems) {
+        const listing = await window.serverFileHub.listFiles(destinationDirectory);
+        const names = new Set(listing.items.map(item => item.name));
+        const conflicts = items.filter(item => names.has(item.name));
+        if (conflicts.length) {
+          const message = `Already in ${destinationDirectory}: ${conflicts.map(item => item.name).join(', ')}`;
+          if (conflicts.length === items.length) {
+            window.alert(`${message}\nNo items were changed.`);
+            return;
+          }
+          if (!window.confirm(`${message}\nSkip these items and ${action} the rest?`)) return;
+          sourcePaths = sourcePaths.filter(file => !names.has(file.split('/').pop()));
+        }
+      }
       const result = action === 'copy'
         ? await window.serverFileHub.copyFiles(sourcePaths, destinationDirectory)
         : await window.serverFileHub.moveFiles(sourcePaths, destinationDirectory);
       const succeeded = new Set(result.results
         .filter((entry) => entry.success)
         .map((entry) => entry.sourcePath));
-      if (succeeded.size) {
+      if (succeeded.size && state.currentPath === sourceDirectory) {
         state.selection = new Set([...state.selection].filter((name) => {
           const item = state.items.find((entry) => entry.name === name);
           return !item || !succeeded.has(itemPath(item));
@@ -542,12 +1081,14 @@
         state.anchorName = null;
         render();
       }
-      const refreshFailed = succeeded.size ? !(await refreshAfterOperation()) : false;
+      const refreshFailed = succeeded.size && [sourceDirectory, destinationDirectory].includes(state.currentPath)
+        ? !(await refreshAfterOperation()) : false;
       showBatchResult(action, result.results, refreshFailed);
     } catch (error) {
       window.serverFileHubUI.notify(error.message || `Could not ${action} the selected items.`, 'error');
     } finally {
       state.operationPending = false;
+      browser.dataset.dropDisabled = state.pendingPath || state.preview ? 'true' : '';
       updateContextMenu();
     }
   }
@@ -644,6 +1185,8 @@
     if (command === 'Open') {
       if (items.length === 1 && items[0].type === 'directory') {
         void loadDirectory(itemPath(items[0]));
+      } else if (items.length === 1 && items[0].type === 'file') {
+        void openFile(items[0]);
       }
       return;
     }
@@ -696,8 +1239,146 @@
     window.serverFileHubUI.notify('This file action is not available.');
   }
 
+  function clearDropTarget() {
+    highlighted?.classList.remove('is-drop-target');
+    highlighted = null;
+    dropHint.hidden = true;
+    browserHelp.hidden = !dragProgress.hidden;
+  }
+
+  function endDrag() {
+    clearDropTarget();
+    dragGhost?.remove();
+    dragGhost = null;
+    dragged = null;
+  }
+
+  function dropTarget(element, copy = false) {
+    if (state.operationPending || state.modalOperation || state.preview || state.pendingPath) return null;
+    const target = element?.closest('[data-drop-directory]');
+    if (!target || !browser.contains(target)) return null;
+    const directory = target.dataset.dropDirectory;
+    if (dragged) {
+      if (target === browser || state.currentPath !== dragged.directory || !dragged.items
+          || dragged.items.some(item => model.isSameOrDescendant(itemPath(item), directory))) return null;
+      return { target, directory, action: copy ? 'copy' : 'move' };
+    }
+    return { target, directory, action: 'upload' };
+  }
+
+  // A fast Windows gesture can finish before Chromium sends an HTML dragover.
+  // Capture the pointer for server moves and resolve the actual target at release.
+  browser.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || event.target.closest('[data-drag-file]')) return;
+    const row = event.target.closest('[data-action="select-file"]');
+    if (!row || !['file', 'directory'].includes(row.dataset.type)
+        || state.operationPending || state.pendingPath || state.modalOperation) return;
+    dragged = {
+      id: event.pointerId, x: event.clientX, y: event.clientY,
+      name: row.dataset.name, directory: state.currentPath, items: null
+    };
+    row.setPointerCapture(event.pointerId);
+  });
+
+  function pointerTarget(event) {
+    if (!dragged.items) {
+      if (Math.hypot(event.clientX - dragged.x, event.clientY - dragged.y) < 5) return null;
+      suppressClick = true;
+      closeContextMenu();
+      if (!state.selection.has(dragged.name)) {
+        state.selection = new Set([dragged.name]);
+        state.anchorName = dragged.name;
+      }
+      updateSelectionView();
+      dragged.items = selectedItems();
+      if (dragged.items.some(item => !['file', 'directory'].includes(item.type))) {
+        window.serverFileHubUI.notify('Only files and folders can be moved.', 'warning');
+        endDrag();
+        return null;
+      }
+    }
+    return dropTarget(document.elementFromPoint(event.clientX, event.clientY), event.ctrlKey);
+  }
+
+  browser.addEventListener('pointermove', event => {
+    if (dragged?.id !== event.pointerId) return;
+    showDropTarget(pointerTarget(event));
+    if (!dragged?.items) return;
+    if (!dragGhost) {
+      const item = dragged.items.find(entry => entry.name === dragged.name);
+      dragGhost = document.createElement('div');
+      dragGhost.id = 'drag-ghost';
+      dragGhost.setAttribute('aria-hidden', 'true');
+      const label = document.createElement('span');
+      label.textContent = dragged.items.length > 1 ? `${dragged.items.length} items` : item.name;
+      dragGhost.append(createIcon(model.iconFor(item), 'text-accent', 'text-[20px]'), label);
+      document.body.append(dragGhost);
+    }
+    dragGhost.style.left = `${Math.min(event.clientX + 14, window.innerWidth - dragGhost.offsetWidth)}px`;
+    dragGhost.style.top = `${Math.min(event.clientY + 16, window.innerHeight - dragGhost.offsetHeight)}px`;
+  });
+
+  browser.addEventListener('pointerup', event => {
+    if (dragged?.id !== event.pointerId) return;
+    const drop = pointerTarget(event);
+    const items = dragged?.items;
+    endDrag();
+    if (drop && items) void runTransfer(drop.action, drop.directory, items);
+  });
+  browser.addEventListener('pointercancel', endDrag);
+  browser.addEventListener('lostpointercapture', endDrag);
+  browser.addEventListener('dragstart', event => {
+    suppressClick = true;
+    closeContextMenu();
+    if (!event.target.closest('[data-drag-file]')) event.preventDefault();
+  });
+
+  function showDropTarget(drop) {
+    if (!drop) {
+      clearDropTarget();
+      return;
+    }
+    if (highlighted !== drop.target) {
+      clearDropTarget();
+      highlighted = drop.target;
+      highlighted.classList.add('is-drop-target');
+    }
+    dropHint.textContent = `${drop.action.toUpperCase()} → ${drop.directory}`;
+    dropHint.hidden = false;
+    browserHelp.hidden = true;
+  }
+
+  function showUploadTarget(event) {
+    event.preventDefault();
+    const drop = event.dataTransfer.types.includes('Files') && !dragged ? dropTarget(event.target) : null;
+    event.dataTransfer.dropEffect = drop ? 'copy' : 'none';
+    showDropTarget(drop);
+  }
+  browser.addEventListener('dragenter', showUploadTarget);
+  browser.addEventListener('dragover', showUploadTarget);
+
+  browser.addEventListener('dragleave', event => {
+    if (!browser.contains(event.relatedTarget)) clearDropTarget();
+  });
+  browser.addEventListener('drop', event => {
+    event.preventDefault();
+    suppressClick = true;
+    endDrag();
+  });
+  document.addEventListener('dragend', endDrag);
+  window.addEventListener('blur', endDrag);
+  document.addEventListener('pointerdown', () => { suppressClick = false; }, true);
+  for (const type of ['click', 'dblclick']) {
+    document.addEventListener(type, event => {
+      if (!suppressClick || !event.detail) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, true);
+  }
+
   document.addEventListener('click', (event) => {
     if (!(event.target instanceof Element)) return;
+    if (event.target.closest('[data-drag-file], #cancel-drag')) return;
     const header = event.target.closest('[data-sort-key]');
     if (header) {
       sortBy(header.dataset.sortKey);
@@ -711,6 +1392,7 @@
           window.serverFileHubUI.notify('Settings are not part of this stage.');
           break;
         case 'navigate-path':
+          if (action.dataset.parentEntry && event.detail > 1) return;
           void loadDirectory(action.dataset.path);
           break;
         case 'refresh':
@@ -730,6 +1412,63 @@
           break;
         case 'cancel-operation':
           closeOperationModal();
+          break;
+        case 'close-preview':
+          void closePreview();
+          break;
+        case 'save-file':
+          void savePreview();
+          break;
+        case 'retry-preview':
+          void retryPreview();
+          break;
+        case 'reload-editor':
+          void reloadTextFromServer();
+          break;
+        case 'download-preview-file':
+          if (state.preview) void downloadFile(state.preview.path, state.preview.item.name);
+          break;
+        case 'preview-file-command':
+          void handlePreviewFileCommand(action.dataset.command);
+          break;
+        case 'stay-in-editor':
+          resolveUnsavedPrompt('stay');
+          break;
+        case 'discard-editor':
+          resolveUnsavedPrompt('discard');
+          break;
+        case 'save-and-leave-editor':
+          resolveUnsavedPrompt('save');
+          break;
+        case 'previous-image':
+          imageStep(-1);
+          break;
+        case 'next-image':
+          imageStep(1);
+          break;
+        case 'zoom-in':
+          changeImageZoom(1.2);
+          break;
+        case 'zoom-out':
+          changeImageZoom(1 / 1.2);
+          break;
+        case 'fit-image':
+          updateImageFit();
+          break;
+        case 'actual-image':
+          if (state.preview?.mode === 'image') {
+            state.preview.fit = false;
+            state.preview.zoom = 1;
+            state.preview.offsetX = 0;
+            state.preview.offsetY = 0;
+            updateImageTransform();
+          }
+          break;
+        case 'rotate-image-left':
+          rotateImage(-90);
+          break;
+        case 'rotate-image-right':
+          rotateImage(90);
           break;
         case 'upload':
           openOperationModal('upload');
@@ -757,11 +1496,34 @@
   });
 
   document.addEventListener('keydown', (event) => {
+    if (state.unsavedPrompt && event.key === 'Escape') {
+      event.preventDefault();
+      resolveUnsavedPrompt('stay');
+      return;
+    }
     if (state.modalOperation && event.key === 'Escape') {
       event.preventDefault();
       closeOperationModal();
       return;
     }
+    if (state.preview && event.key === 'Escape') {
+      event.preventDefault();
+      void closePreview();
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's'
+        && state.preview?.mode === 'text') {
+      event.preventDefault();
+      void savePreview();
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c'
+        && state.preview?.mode === 'image') {
+      event.preventDefault();
+      if (!event.repeat) void copyPreviewImage();
+      return;
+    }
+    if (state.preview) return;
     if (state.modalOperation && event.key === 'Enter') {
       event.preventDefault();
       void submitOperation();
@@ -792,6 +1554,7 @@
       return;
     }
     if ((event.key === 'Enter' || event.key === ' ') && event.target instanceof Element) {
+      if (event.target.closest('[data-drag-file]')) return;
       const header = event.target.closest('[data-sort-key]');
       if (header) {
         event.preventDefault();
@@ -804,6 +1567,8 @@
         const item = state.items.find((entry) => entry.name === element.dataset.name);
         if (event.key === 'Enter' && item?.type === 'directory') {
           void loadDirectory(model.childPath(state.currentPath, item.name));
+        } else if (event.key === 'Enter' && item?.type === 'file') {
+          void openFile(item);
         } else {
           selectFromElement(element, event);
         }
@@ -813,14 +1578,13 @@
 
   document.addEventListener('dblclick', (event) => {
     if (!(event.target instanceof Element)) return;
+    if (event.target.closest('[data-drag-file]')) return;
     const element = event.target.closest('[data-action="select-file"]');
     if (!element) return;
     const item = state.items.find((entry) => entry.name === element.dataset.name);
     if (item?.type === 'directory') {
       void loadDirectory(model.childPath(state.currentPath, item.name));
-    } else if (item?.type === 'file') {
-      window.serverFileHubUI.notify('File preview is not implemented in this stage.');
-    }
+    } else if (item?.type === 'file') void openFile(item);
   });
 
   document.addEventListener('contextmenu', (event) => {
@@ -834,6 +1598,63 @@
   document.getElementById('file-search').addEventListener('input', (event) => {
     state.query = event.target.value;
     render();
+  });
+
+  const editor = document.getElementById('editor-content');
+  editor.addEventListener('input', () => {
+    const preview = state.preview;
+    if (!preview || preview.mode !== 'text' || preview.readOnly) return;
+    preview.content = editor.value;
+    preview.dirty = preview.content !== preview.originalContent;
+    renderPreview();
+  });
+  editor.addEventListener('scroll', () => {
+    const highlight = document.getElementById('editor-highlight');
+    highlight.scrollTop = editor.scrollTop;
+    highlight.scrollLeft = editor.scrollLeft;
+  });
+
+  const imageViewport = document.getElementById('image-viewport');
+  imageViewport.addEventListener('wheel', (event) => {
+    if (state.preview?.mode !== 'image') return;
+    event.preventDefault();
+    if (!event.deltaY) return;
+    const steps = event.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? event.deltaY / 100 : event.deltaY;
+    changeImageZoom(1.2 ** -Math.max(-3, Math.min(3, steps)), event);
+  }, { passive: false });
+  let imageDrag = null;
+  imageViewport.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || state.preview?.mode !== 'image') return;
+    imageDrag = {
+      pointerId: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      offsetX: state.preview.offsetX,
+      offsetY: state.preview.offsetY
+    };
+    imageViewport.setPointerCapture(event.pointerId);
+    imageViewport.classList.add('is-dragging');
+  });
+  imageViewport.addEventListener('pointermove', (event) => {
+    if (!imageDrag || imageDrag.pointerId !== event.pointerId || !state.preview) return;
+    state.preview.offsetX = imageDrag.offsetX + event.clientX - imageDrag.x;
+    state.preview.offsetY = imageDrag.offsetY + event.clientY - imageDrag.y;
+    updateImageTransform();
+  });
+  const finishImageDrag = (event) => {
+    if (imageDrag && imageDrag.pointerId === event.pointerId) imageDrag = null;
+    imageViewport.classList.remove('is-dragging');
+  };
+  imageViewport.addEventListener('pointerup', finishImageDrag);
+  imageViewport.addEventListener('pointercancel', finishImageDrag);
+  window.addEventListener('resize', () => {
+    if (state.preview?.mode === 'image' && state.preview.fit) updateImageFit();
+  });
+  window.serverFileHubUI.setNavigationGuard(() => canLeavePreview());
+  window.addEventListener('beforeunload', (event) => {
+    if (!state.preview?.dirty) return;
+    event.preventDefault();
+    event.returnValue = '';
   });
 
   window.serverFileHubUI.initPage('files').then(({ active }) => {

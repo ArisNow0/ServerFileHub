@@ -45,6 +45,16 @@ test('upload and download a small file with safe headers', async () => {
   await fsp.rm(path.join(root, 'games'), { recursive: true });
 });
 
+test('simultaneous drops with the same name publish only the winning upload', async () => {
+  const target = path.join(root, 'collision.txt');
+  const contents = ['first', 'second'];
+  const results = await Promise.all(contents.map(content => request(app)
+    .post('/api/files/upload?path=/').set(authorization)
+    .attach('file', Buffer.from(content), 'collision.txt')));
+  assert.deepEqual(results.map(result => result.status).sort(), [201, 409]);
+  assert.equal(await fsp.readFile(target, 'utf8'), contents[results.findIndex(result => result.status === 201)]);
+});
+
 test('upload supports a large stream and rejects size limit', async () => {
   await fsp.mkdir(path.join(root, 'uploads'));
   await request(app).post('/api/files/upload?path=/uploads').set(authorization)
@@ -160,6 +170,36 @@ test('move file and directory and reject overwrite', async () => {
     .send({ source: '/move-source', destination: '/move-backup/source' }).expect(200);
   assert.equal(await fsp.readFile(path.join(root, 'move-backup', 'a.txt'), 'utf8'), 'move');
   await fsp.rm(path.join(root, 'move-backup'), { recursive: true });
+});
+
+test('cross-device move preserves the complete copy when source deletion fails partway', async (t) => {
+  const realRoot = fs.realpathSync.native(root);
+  const source = path.join(realRoot, 'partial-move');
+  const destination = path.join(realRoot, 'partial-backup');
+  await fsp.mkdir(source);
+  await fsp.writeFile(path.join(source, 'a.txt'), 'first');
+  await fsp.writeFile(path.join(source, 'b.txt'), 'second');
+
+  const { rename, unlink } = fsp;
+  t.mock.method(fsp, 'rename', async (from, to) => {
+    if (from === source) throw Object.assign(new Error('Cross-device move'), { code: 'EXDEV' });
+    return rename(from, to);
+  });
+  let removed = 0;
+  t.mock.method(fsp, 'unlink', async (file) => {
+    if (path.dirname(file) === source) {
+      if (removed === 1) throw Object.assign(new Error('Access denied'), { code: 'EACCES' });
+      removed += 1;
+    }
+    return unlink(file);
+  });
+
+  const response = await request(app).post('/api/files/move').set(authorization)
+    .send({ source: '/partial-move', destination: '/partial-backup' }).expect(403);
+  assert.equal(response.body.error, 'MOVE_SOURCE_CLEANUP_FAILED');
+  assert.equal((await fsp.readdir(source)).length, 1);
+  assert.equal(await fsp.readFile(path.join(destination, 'a.txt'), 'utf8'), 'first');
+  assert.equal(await fsp.readFile(path.join(destination, 'b.txt'), 'utf8'), 'second');
 });
 
 test('move rejects root, overwrite and directory inside itself', async () => {

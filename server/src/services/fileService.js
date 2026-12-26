@@ -1,8 +1,23 @@
 const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const path = require('node:path');
+const { createHash, randomUUID } = require('node:crypto');
+const { TextDecoder } = require('node:util');
 const { HttpError } = require('../lib/errors');
 const { resolveSafePath, PathAccessError } = require('../lib/fsGuard');
+
+const MAX_TEXT_FILE_BYTES = 1024 * 1024;
+const MAX_IMAGE_PREVIEW_BYTES = 8 * 1024 * 1024;
+const IMAGE_TYPES = Object.freeze({
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.bmp': 'image/bmp',
+  '.svg': 'image/svg+xml'
+});
+const textFileLocks = new Map();
 
 function normalizeApiPath(input, rootDir = null, { required = true } = {}) {
   if (input === undefined && !required) return '/';
@@ -47,12 +62,275 @@ function resolveTarget(rootDir, input, options = {}) {
 
 function mapFsError(error, missingMessage = 'Объект не найден.') {
   if (error instanceof HttpError) return error;
+  if (error instanceof PathAccessError || error?.code === 'ELOOP') {
+    return new HttpError(403, 'Символические ссылки для этой операции запрещены.');
+  }
+  if (error?.code === 'ENOSPC' || error?.code === 'EDQUOT') {
+    return new HttpError(500, 'На сервере недостаточно места для сохранения файла.', 'INSUFFICIENT_STORAGE');
+  }
   if (error?.code === 'ENOENT') return new HttpError(404, missingMessage);
   if (error?.code === 'EACCES' || error?.code === 'EPERM') return new HttpError(403, 'Нет доступа к файловому объекту.');
   if (error?.code === 'EEXIST') return new HttpError(409, 'Объект уже существует.');
   if (error?.code === 'ENOTEMPTY' || error?.code === 'EISDIR') return new HttpError(409, 'Для удаления непустой директории требуется recursive=true.');
   if (error?.code === 'ENOTDIR') return new HttpError(409, 'Ожидалась директория.');
   return new HttpError(500);
+}
+
+function resolveContentTarget(rootDir, input) {
+  const target = resolveTarget(rootDir, input, {
+    guardOptions: { allowMissing: false, allowRoot: false }
+  });
+  const root = fsSync.realpathSync.native(path.resolve(rootDir));
+  let current = root;
+  const relative = path.relative(root, target);
+  for (const component of relative.split(path.sep).filter(Boolean)) {
+    current = path.join(current, component);
+    const stat = fsSync.lstatSync(current);
+    if (stat.isSymbolicLink()) {
+      throw new HttpError(403, 'Символические ссылки для этой операции запрещены.');
+    }
+  }
+  return target;
+}
+
+async function openRegularFile(rootDir, input) {
+  let target;
+  try {
+    target = resolveContentTarget(rootDir, input);
+  } catch (error) {
+    throw mapFsError(error);
+  }
+  let initialStat;
+  try {
+    initialStat = await fs.lstat(target);
+  } catch (error) {
+    throw mapFsError(error);
+  }
+  if (initialStat.isSymbolicLink()) {
+    throw new HttpError(403, 'Символические ссылки для этой операции запрещены.');
+  }
+  if (!initialStat.isFile()) {
+    throw new HttpError(409, 'Можно открывать только обычные файлы.');
+  }
+
+  let handle;
+  try {
+    const flags = fsSync.constants.O_RDONLY
+      | (fsSync.constants.O_NOFOLLOW || 0)
+      | (fsSync.constants.O_NONBLOCK || 0);
+    handle = await fs.open(target, flags);
+    const openedStat = await handle.stat();
+    if (!openedStat.isFile()
+        || openedStat.dev !== initialStat.dev
+        || openedStat.ino !== initialStat.ino) {
+      throw new HttpError(409, 'Файл изменился во время открытия. Повторите попытку.');
+    }
+    return { target, handle, stat: openedStat };
+  } catch (error) {
+    if (handle) await handle.close().catch(() => {});
+    throw mapFsError(error);
+  }
+}
+
+async function readHandleBounded(handle, maxBytes) {
+  const stream = handle.createReadStream({
+    autoClose: false,
+    highWaterMark: 64 * 1024,
+    start: 0
+  });
+  const chunks = [];
+  let size = 0;
+  try {
+    for await (const chunk of stream) {
+      size += chunk.length;
+      if (size > maxBytes) {
+        stream.destroy();
+        throw new HttpError(413, 'Файл превышает допустимый размер.', 'FILE_TOO_LARGE');
+      }
+      chunks.push(chunk);
+    }
+  } catch (error) {
+    stream.destroy();
+    throw mapFsError(error);
+  }
+  return Buffer.concat(chunks, size);
+}
+
+function textVersion(bytes) {
+  return `"sha256:${createHash('sha256').update(bytes).digest('hex')}"`;
+}
+
+function containsBinaryControls(bytes) {
+  return bytes.some((byte) => byte === 0 || byte < 0x09
+    || byte === 0x0b || byte === 0x0c
+    || byte > 0x0d && byte < 0x20 || byte === 0x7f);
+}
+
+function decodeUtf8Text(bytes) {
+  const unsupportedBom = bytes.subarray(0, 4).equals(Buffer.from([0x00, 0x00, 0xfe, 0xff]))
+    || bytes.subarray(0, 4).equals(Buffer.from([0xff, 0xfe, 0x00, 0x00]))
+    || bytes.subarray(0, 2).equals(Buffer.from([0xfe, 0xff]))
+    || bytes.subarray(0, 2).equals(Buffer.from([0xff, 0xfe]));
+  if (unsupportedBom) {
+    throw new HttpError(400, 'Поддерживается только кодировка UTF-8.', 'UNSUPPORTED_ENCODING');
+  }
+  if (containsBinaryControls(bytes)) {
+    throw new HttpError(400, 'Файл содержит бинарные данные и не может быть открыт как текст.', 'BINARY_FILE');
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    throw new HttpError(400, 'Файл не закодирован в UTF-8.', 'UNSUPPORTED_ENCODING');
+  }
+}
+
+async function readTextRecord(rootDir, input) {
+  const { target, handle, stat } = await openRegularFile(rootDir, input);
+  try {
+    const bytes = await readHandleBounded(handle, MAX_TEXT_FILE_BYTES);
+    const content = decodeUtf8Text(bytes);
+    return {
+      target,
+      bytes,
+      content,
+      version: textVersion(bytes),
+      size: bytes.length,
+      stat
+    };
+  } finally {
+    await handle.close();
+  }
+}
+
+async function withTextFileLock(target, operation) {
+  const previous = textFileLocks.get(target) || Promise.resolve();
+  let release;
+  const current = new Promise((resolve) => { release = resolve; });
+  textFileLocks.set(target, current);
+  await previous;
+  try {
+    return await operation();
+  } finally {
+    release();
+    if (textFileLocks.get(target) === current) textFileLocks.delete(target);
+  }
+}
+
+async function readTextFile(rootDir, input) {
+  try {
+    const record = await readTextRecord(rootDir, input);
+    let writable = true;
+    try {
+      await fs.access(record.target, fsSync.constants.W_OK);
+    } catch (error) {
+      if (error?.code === 'EACCES' || error?.code === 'EPERM') writable = false;
+      else throw error;
+    }
+    return {
+      path: displayPath(rootDir, record.target),
+      name: path.basename(record.target),
+      content: record.content,
+      version: record.version,
+      size: record.size,
+      writable
+    };
+  } catch (error) {
+    throw mapFsError(error);
+  }
+}
+
+async function writeTextFile(rootDir, input, content, expectedVersion) {
+  if (typeof content !== 'string') {
+    throw new HttpError(400, 'Содержимое файла должно быть текстом.');
+  }
+  const bytes = Buffer.from(content, 'utf8');
+  if (bytes.length > MAX_TEXT_FILE_BYTES) {
+    throw new HttpError(413, 'Текстовый файл превышает допустимый размер.', 'FILE_TOO_LARGE');
+  }
+  if (containsBinaryControls(bytes)) {
+    throw new HttpError(400, 'Содержимое содержит бинарные данные.', 'BINARY_FILE');
+  }
+  if (typeof expectedVersion !== 'string' || !/^"sha256:[a-f0-9]{64}"$/.test(expectedVersion)) {
+    throw new HttpError(400, 'Не указана корректная исходная версия файла.');
+  }
+
+  let target;
+  try {
+    target = resolveContentTarget(rootDir, input);
+  } catch (error) {
+    throw mapFsError(error);
+  }
+
+  return withTextFileLock(target, async () => {
+    let current;
+    try {
+      current = await readTextRecord(rootDir, input);
+      await fs.access(target, fsSync.constants.W_OK);
+    } catch (error) {
+      throw mapFsError(error);
+    }
+    if (current.version !== expectedVersion) {
+      throw new HttpError(409, 'Файл изменился на сервере. Загрузите актуальную версию перед сохранением.', 'FILE_CHANGED');
+    }
+
+    const temporaryPath = path.join(path.dirname(target), `.serverfilehub-${randomUUID()}.tmp`);
+    let handle;
+    let temporaryExists = false;
+    try {
+      handle = await fs.open(temporaryPath, 'wx', current.stat.mode & 0o777);
+      temporaryExists = true;
+      await handle.writeFile(bytes);
+      await handle.sync();
+      await handle.close();
+      handle = null;
+
+      const latest = await readTextRecord(rootDir, input);
+      if (latest.version !== expectedVersion) {
+        throw new HttpError(409, 'Файл изменился на сервере. Загрузите актуальную версию перед сохранением.', 'FILE_CHANGED');
+      }
+      resolveContentTarget(rootDir, input);
+      await fs.rename(temporaryPath, target);
+      temporaryExists = false;
+    } catch (error) {
+      if (handle) await handle.close().catch(() => {});
+      if (temporaryExists) await fs.unlink(temporaryPath).catch(() => {});
+      throw mapFsError(error);
+    }
+
+    try {
+      const saved = await readTextRecord(rootDir, input);
+      return {
+        path: displayPath(rootDir, saved.target),
+        version: saved.version,
+        size: saved.size
+      };
+    } catch (error) {
+      throw mapFsError(error);
+    }
+  });
+}
+
+async function readImagePreview(rootDir, input) {
+  const mimeType = IMAGE_TYPES[path.extname(String(input)).toLowerCase()];
+  if (!mimeType) throw new HttpError(400, 'Этот формат изображения не поддерживается.');
+  const { target, handle, stat } = await openRegularFile(rootDir, input);
+  try {
+    if (stat.size > MAX_IMAGE_PREVIEW_BYTES) {
+      throw new HttpError(413, 'Изображение превышает допустимый размер предварительного просмотра.', 'FILE_TOO_LARGE');
+    }
+    const data = await readHandleBounded(handle, MAX_IMAGE_PREVIEW_BYTES);
+    return {
+      path: displayPath(rootDir, target),
+      name: path.basename(target),
+      mimeType,
+      size: data.length,
+      data
+    };
+  } catch (error) {
+    throw mapFsError(error);
+  } finally {
+    await handle.close();
+  }
 }
 
 async function lstatSafe(rootDir, input, options = {}) {
@@ -270,5 +548,10 @@ module.exports = {
   createDirectory,
   createFile,
   renameObject,
-  deleteObject
+  deleteObject,
+  readTextFile,
+  writeTextFile,
+  readImagePreview,
+  MAX_TEXT_FILE_BYTES,
+  MAX_IMAGE_PREVIEW_BYTES
 };

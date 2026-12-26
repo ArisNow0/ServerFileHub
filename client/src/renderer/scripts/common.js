@@ -25,6 +25,7 @@
   let appStateEventsRegistered = false;
   let transferEventsRegistered = false;
   let routeHandlerRegistered = false;
+  let navigationGuard = null;
   let noticeTimer;
 
   function notify(message, type = 'info', options = {}) {
@@ -130,10 +131,12 @@
     if (page === state.currentPage && page === pageKey) return;
     navigationPending = true;
     try {
+      if (navigationGuard && !await navigationGuard(page)) return;
       await window.serverFileHub.navigate(page);
     } catch {
-      navigationPending = false;
       notify('Could not open the requested page.', 'error');
+    } finally {
+      navigationPending = false;
     }
   }
 
@@ -190,11 +193,22 @@
     return () => stateListeners.delete(listener);
   }
 
+  function setNavigationGuard(guard) {
+    if (guard !== null && typeof guard !== 'function') {
+      throw new TypeError('A navigation guard must be a function.');
+    }
+    navigationGuard = guard;
+    return () => {
+      if (navigationGuard === guard) navigationGuard = null;
+    };
+  }
+
   window.serverFileHubUI = Object.freeze({
     initPage,
     notify,
     navigate,
     getState: () => ({ ...state }),
-    subscribeState
+    subscribeState,
+    setNavigationGuard
   });
 })();

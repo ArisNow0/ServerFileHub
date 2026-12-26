@@ -22,6 +22,9 @@ function errorHandler(error, req, res, next) {
   let mapped = error;
   if (error?.type === 'entity.parse.failed') mapped = new HttpError(400);
   else if (error?.type === 'entity.too.large') mapped = new HttpError(413);
+  else if (error?.type === 'charset.unsupported') {
+    mapped = new HttpError(400, 'Неподдерживаемая кодировка запроса.', 'UNSUPPORTED_ENCODING');
+  }
   else if (!(error instanceof HttpError)) mapped = new HttpError(500);
   res.status(mapped.status).json({ error: mapped.code, message: mapped.message });
 }

@@ -1,6 +1,60 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
+
+// File paths stay in the isolated preload context. Only trusted OS drops may supply them.
+let dragListener;
+function reportDrag(channel, operation) {
+  operation.then(
+    result => dragListener?.(channel, result),
+    error => dragListener?.(channel, { error: error.message })
+  );
+}
+
+window.addEventListener('dragover', event => {
+  if (event.dataTransfer?.types.includes('Files')) event.preventDefault();
+}, true);
+
+window.addEventListener('drop', event => {
+  const files = event.dataTransfer?.files;
+  if (!files?.length) return;
+  event.preventDefault();
+  if (!event.isTrusted || !dragListener) return;
+  const browser = event.target.closest('#file-browser');
+  if (!browser || browser.dataset.dropDisabled) return;
+  const target = event.target.closest('[data-drop-directory]');
+  if (!target) return;
+  if (files.length > 100) {
+    dragListener('drag:drop', { error: 'Drop up to 100 local files.' });
+    return;
+  }
+  const localPaths = Array.from(files, file => webUtils.getPathForFile(file));
+  reportDrag('drag:drop', ipcRenderer.invoke('drag:drop', {
+    directoryPath: target.dataset.dropDirectory, localPaths
+  }));
+}, true);
+
+window.addEventListener('dragstart', event => {
+  const handle = event.target.closest('[data-drag-file]');
+  if (!handle) return;
+  event.preventDefault();
+  if (!event.isTrusted || !dragListener) return;
+  const browser = handle.closest('#file-browser');
+  if (!browser || browser.dataset.dropDisabled) return;
+  const row = handle.closest('[data-action="select-file"]');
+  const selected = row.getAttribute('aria-selected') === 'true'
+    ? [...browser.querySelectorAll('[aria-selected="true"]')] : [row];
+  const filePaths = selected.map(item => item.querySelector('[data-drag-file]')?.dataset.dragFile);
+  if (filePaths.includes(undefined)) {
+    dragListener('drag:export', { error: 'Select files only to drag to Windows.' });
+    return;
+  }
+  reportDrag('drag:export', ipcRenderer.invoke('drag:export', { filePaths }));
+}, true);
 
 contextBridge.exposeInMainWorld('serverFileHub', {
+  onDragResult(callback) {
+    if (typeof callback !== 'function') throw new TypeError('A drag result callback is required.');
+    dragListener = callback;
+  },
   getAppState() {
     return ipcRenderer.invoke('app:get-state');
   },
@@ -22,6 +76,9 @@ contextBridge.exposeInMainWorld('serverFileHub', {
   getConnectionStatus() {
     return ipcRenderer.invoke('connection:get-status');
   },
+  refreshServerInfo() {
+    return ipcRenderer.invoke('server:refresh-info');
+  },
   getSavedConnections() {
     return ipcRenderer.invoke('connections:get-saved');
   },
@@ -36,6 +93,26 @@ contextBridge.exposeInMainWorld('serverFileHub', {
   },
   listFiles(directoryPath) {
     return ipcRenderer.invoke('files:list', directoryPath);
+  },
+  readTextFile(filePath) {
+    return ipcRenderer.invoke('files:read-text', { filePath });
+  },
+  saveTextFile(filePath, content, version) {
+    return ipcRenderer.invoke('files:write-text', { filePath, content, version }).then((response) => {
+      if (response?.ok === false && response.code === 'FILE_CHANGED'
+          && typeof response.message === 'string') {
+        const error = new Error(response.message);
+        error.code = 'FILE_CHANGED';
+        throw error;
+      }
+      if (response?.ok !== true || !response.result) {
+        throw new Error('The main process returned an invalid save response.');
+      }
+      return response.result;
+    });
+  },
+  previewImage(filePath) {
+    return ipcRenderer.invoke('files:preview-image', { filePath });
   },
   createDirectory(directoryPath, name) {
     return ipcRenderer.invoke('files:create-directory', { directoryPath, name });

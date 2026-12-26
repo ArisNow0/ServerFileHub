@@ -7,6 +7,16 @@ const { pipeline } = require('node:stream/promises');
 const { randomUUID } = require('node:crypto');
 
 const FILE_OPERATION_TIMEOUT_MS = 60000;
+const MAX_EDITABLE_FILE_BYTES = 1024 * 1024;
+const MAX_IMAGE_PREVIEW_BYTES = 8 * 1024 * 1024;
+const IMAGE_MIME_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+  'image/bmp',
+  'image/svg+xml'
+]);
 
 function normalizeServerUrl(input) {
   if (typeof input !== 'string') throw new TypeError('Server Address должен быть строкой.');
@@ -154,6 +164,33 @@ function validateFileListResponse(body, requestedPath) {
   return { path: responsePath, items };
 }
 
+function validateServerInfoResponse(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw connectionError('api', 'Сервер вернул некорректную информацию.');
+  }
+
+  const info = {};
+  const stringFields = {
+    version: 128,
+    nodeVersion: 128,
+    platform: 128,
+    architecture: 128,
+    rootDir: 4096
+  };
+  for (const [field, maxLength] of Object.entries(stringFields)) {
+    if (typeof body[field] === 'string' && body[field].trim()
+        && body[field].length <= maxLength) {
+      info[field] = body[field];
+    }
+  }
+  for (const field of ['uptime', 'uptimeSeconds']) {
+    if (typeof body[field] === 'number' && Number.isFinite(body[field]) && body[field] >= 0) {
+      info[field] = body[field];
+    }
+  }
+  return info;
+}
+
 async function listServerDirectory({ baseUrl, token, directoryPath, timeoutMs = 8000 }) {
   const requestedPath = normalizeDirectoryPath(directoryPath);
   const query = new URLSearchParams({ path: requestedPath });
@@ -164,6 +201,174 @@ async function listServerDirectory({ baseUrl, token, directoryPath, timeoutMs = 
     timeoutMs
   );
   return validateFileListResponse(body, requestedPath);
+}
+
+function invalidFileContentResponse() {
+  return connectionError('api', 'The server returned an invalid file content response.');
+}
+
+function validateTextFileResponse(body, requestedPath) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)
+      || body.path !== requestedPath
+      || typeof body.name !== 'string' || !body.name || /[\\/\0-\x1f\x7f]/.test(body.name)
+      || typeof body.content !== 'string'
+      || typeof body.version !== 'string' || !/^"sha256:[a-f0-9]{64}"$/.test(body.version)
+      || typeof body.writable !== 'boolean'
+      || !Number.isSafeInteger(body.size) || body.size < 0
+      || Buffer.byteLength(body.content, 'utf8') !== body.size
+      || body.size > MAX_EDITABLE_FILE_BYTES) {
+    throw invalidFileContentResponse();
+  }
+  return {
+    path: body.path,
+    name: body.name,
+    content: body.content,
+    version: body.version,
+    size: body.size,
+    writable: body.writable
+  };
+}
+
+async function readFileText({ baseUrl, token, filePath, timeoutMs = FILE_OPERATION_TIMEOUT_MS }) {
+  const requestedPath = normalizeFilePath(filePath);
+  const query = new URLSearchParams({ path: requestedPath });
+  const body = await requestJson(
+    baseUrl,
+    token,
+    `/api/files/read?${query.toString()}`,
+    timeoutMs
+  );
+  return validateTextFileResponse(body, requestedPath);
+}
+
+async function saveFileText({
+  baseUrl,
+  token,
+  filePath,
+  content,
+  version,
+  timeoutMs = FILE_OPERATION_TIMEOUT_MS
+}) {
+  const requestedPath = normalizeFilePath(filePath);
+  if (typeof content !== 'string' || Buffer.byteLength(content, 'utf8') > MAX_EDITABLE_FILE_BYTES
+      || typeof version !== 'string' || !/^"sha256:[a-f0-9]{64}"$/.test(version)) {
+    throw connectionError('invalid_request', 'The file content or version is invalid.');
+  }
+
+  const query = new URLSearchParams({ path: requestedPath });
+  let response;
+  try {
+    response = await fetch(`${baseUrl}/api/files/write?${query.toString()}`, {
+      method: 'PUT',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'text/plain; charset=utf-8',
+        'If-Match': version
+      },
+      body: content,
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+  } catch (error) {
+    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+      throw connectionError('timeout', 'The file operation timed out.');
+    }
+    throw connectionError('connection', 'Could not connect to the server.');
+  }
+
+  let body;
+  try {
+    body = await response.json();
+  } catch {
+    if (response.status === 401) throw connectionError('authentication', 'The API Token is incorrect.');
+    throw connectionError('api', 'The server returned an invalid file content response.');
+  }
+  if (response.status === 401) throw connectionError('authentication', 'The API Token is incorrect.');
+  if (!response.ok) {
+    const error = connectionError('api', 'The server rejected the file content operation.');
+    error.status = response.status;
+    error.apiCode = typeof body?.error === 'string' ? body.error : undefined;
+    throw error;
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)
+      || body.path !== requestedPath
+      || typeof body.version !== 'string' || !/^"sha256:[a-f0-9]{64}"$/.test(body.version)
+      || !Number.isSafeInteger(body.size) || body.size < 0
+      || body.size > MAX_EDITABLE_FILE_BYTES) {
+    throw invalidFileContentResponse();
+  }
+  return { path: body.path, version: body.version, size: body.size };
+}
+
+async function readImagePreview({ baseUrl, token, filePath, timeoutMs = FILE_OPERATION_TIMEOUT_MS }) {
+  const requestedPath = normalizeFilePath(filePath);
+  const query = new URLSearchParams({ path: requestedPath });
+  let response;
+  try {
+    response = await fetch(`${baseUrl}/api/files/preview?${query.toString()}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+  } catch (error) {
+    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+      throw connectionError('timeout', 'The image preview timed out.');
+    }
+    throw connectionError('connection', 'Could not connect to the server.');
+  }
+
+  if (response.status === 401) throw connectionError('authentication', 'The API Token is incorrect.');
+  if (!response.ok) {
+    let body;
+    try {
+      body = await response.json();
+    } catch {
+      body = null;
+    }
+    const error = connectionError('api', 'The server rejected the image preview request.');
+    error.status = response.status;
+    error.apiCode = typeof body?.error === 'string' ? body.error : undefined;
+    throw error;
+  }
+
+  const mimeType = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
+  if (!IMAGE_MIME_TYPES.has(mimeType) || !response.body) throw invalidFileContentResponse();
+  const contentLength = response.headers.get('content-length');
+  if (contentLength !== null
+      && (!/^\d+$/.test(contentLength) || Number(contentLength) > MAX_IMAGE_PREVIEW_BYTES)) {
+    await response.body.cancel().catch(() => {});
+    const error = connectionError('api', 'The image exceeds the preview size limit.');
+    error.status = 413;
+    error.apiCode = 'FILE_TOO_LARGE';
+    throw error;
+  }
+
+  const reader = response.body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_IMAGE_PREVIEW_BYTES) {
+        await reader.cancel();
+        const error = connectionError('api', 'The image exceeds the preview size limit.');
+        error.status = 413;
+        error.apiCode = 'FILE_TOO_LARGE';
+        throw error;
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  return {
+    path: requestedPath,
+    name: path.posix.basename(requestedPath),
+    mimeType,
+    size,
+    base64: Buffer.concat(chunks, size).toString('base64')
+  };
 }
 
 function normalizeFilePath(input) {
@@ -576,7 +781,9 @@ async function connectToServer(config) {
   if (health?.status !== 'ok') {
     throw connectionError('api', 'Сервер вернул некорректный health-ответ.');
   }
-  const info = await requestJson(baseUrl, config.token, '/api/server/info', config.timeoutMs);
+  const info = validateServerInfoResponse(
+    await requestJson(baseUrl, config.token, '/api/server/info', config.timeoutMs)
+  );
   return { health, info, baseUrl };
 }
 
@@ -585,6 +792,9 @@ module.exports = {
   normalizeDirectoryPath,
   connectToServer,
   listServerDirectory,
+  readFileText,
+  saveFileText,
+  readImagePreview,
   createDirectory,
   createFile,
   renameFile,
@@ -597,5 +807,9 @@ module.exports = {
   downloadServerFile,
   isSameOrDescendantPath,
   validateFileListResponse,
-  requestJson
+  validateServerInfoResponse,
+  requestJson,
+  MAX_EDITABLE_FILE_BYTES,
+  MAX_IMAGE_PREVIEW_BYTES,
+  validateTextFileResponse
 };

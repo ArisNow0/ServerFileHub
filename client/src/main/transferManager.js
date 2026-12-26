@@ -70,6 +70,7 @@ function createTransferManager({
   const records = new Map();
   const queue = [];
   const active = new Map();
+  const dragCompletions = new Map();
   let stopped = false;
 
   function snapshot() {
@@ -169,6 +170,8 @@ function createTransferManager({
       record.transferredBytes = record.totalBytes;
     }
     if (status !== 'active') record.speedBytesPerSecond = null;
+    dragCompletions.get(record.id)?.({ status, error });
+    dragCompletions.delete(record.id);
     pruneHistory();
   }
 
@@ -210,8 +213,9 @@ function createTransferManager({
     }
   }
 
-  function enqueue(fields, connection, run) {
+  function enqueue(fields, connection, run, onFinish) {
     const record = createRecord(fields);
+    if (onFinish) dragCompletions.set(record.id, onFinish);
     queue.push({ id: record.id, connection, run: (signal, reportProgress) => {
       if (getConnection() !== connection) {
         const error = new Error('The server connection changed.');
@@ -247,8 +251,12 @@ function createTransferManager({
       return { cancelled: true, transferIds: [] };
     }
 
+    return uploadFiles(selection.filePaths, directoryPath, connection);
+  }
+
+  async function uploadFiles(filePaths, directoryPath, connection) {
     const transferIds = [];
-    for (const localPath of selection.filePaths) {
+    for (const localPath of filePaths) {
       const name = osPath.basename(localPath);
       const fields = {
         direction: 'upload',
@@ -284,6 +292,36 @@ function createTransferManager({
       transferIds.push(record.id);
     }
     return { cancelled: false, transferIds };
+  }
+
+  async function downloadToFile(filePath, localPath, connection, size, signal, onProgress) {
+    const result = await downloadFile({
+      baseUrl: connection.url,
+      token: connection.token,
+      filePath,
+      localPath,
+      signal,
+      onProgress
+    });
+    if (signal.aborted) throw Object.assign(new Error('Cancelled'), { kind: 'cancelled' });
+    if (size !== null && result.transferredBytes !== size) {
+      throw Object.assign(new Error('The downloaded byte count did not match the server file size.'), {
+        kind: 'connection'
+      });
+    }
+  }
+
+  function prepareDragFile(filePath, localPath, connection) {
+    const { promise: done, resolve } = Promise.withResolvers();
+    const record = enqueue({
+      direction: 'download', name: osPath.posix.basename(filePath), serverPath: filePath
+    }, connection, async (signal, onProgress) => {
+      const info = await statObject({ baseUrl: connection.url, token: connection.token, filePath });
+      if (info.type !== 'file') throw Object.assign(new Error('Not a file'), { kind: 'api', status: 400 });
+      if (signal.aborted) throw Object.assign(new Error('Cancelled'), { kind: 'cancelled' });
+      await downloadToFile(filePath, localPath, connection, info.size, signal, onProgress);
+    }, resolve);
+    return { id: record.id, done };
   }
 
   async function startDownloads(filePaths, connection) {
@@ -335,19 +373,7 @@ function createTransferManager({
           `.${osPath.basename(saveSelection.filePath)}.${createId()}.partial`
         );
         try {
-          const result = await downloadFile({
-            baseUrl: connection.url,
-            token: connection.token,
-            filePath,
-            localPath: temporaryPath,
-            signal,
-            onProgress
-          });
-          if (info.size !== null && result.transferredBytes !== info.size) {
-            const error = new Error('The downloaded byte count did not match the server file size.');
-            error.kind = 'connection';
-            throw error;
-          }
+          await downloadToFile(filePath, temporaryPath, connection, info.size, signal, onProgress);
           await fileSystem.rename(temporaryPath, saveSelection.filePath);
         } catch (error) {
           try {
@@ -412,6 +438,8 @@ function createTransferManager({
   return Object.freeze({
     getSnapshot: snapshot,
     startUpload,
+    uploadFiles,
+    prepareDragFile,
     startDownloads,
     cancel,
     cancelAll,

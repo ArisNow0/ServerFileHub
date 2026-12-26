@@ -1,6 +1,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const fs = require('node:fs/promises');
+const os = require('node:os');
 const { createAppState } = require('../src/main/appState');
 const { registerIpc, publicFileError } = require('../src/main/ipc');
 
@@ -45,10 +47,14 @@ function createHarness(t, connectServer, options = {}) {
     uploadTransfer: options.uploadTransfer,
     downloadTransfer: options.downloadTransfer,
     statServerObject: options.statServerObject,
+    readFileText: options.readFileText,
+    saveFileText: options.saveFileText,
+    previewImage: options.previewImage,
     confirmDelete: options.confirmDelete,
     clipboardWriteText: options.clipboardWriteText,
     dialog: options.dialog,
     getDownloadsPath: options.getDownloadsPath,
+    dragCacheRoot: options.dragCacheRoot,
     transferFileSystem: options.transferFileSystem,
     healthCheckIntervalMs: options.healthCheckIntervalMs,
     logger: options.logger || { error() {} }
@@ -136,6 +142,73 @@ test('IPC connects only after health and auth checks, navigates in one window, a
   assert.equal(harness.loads.at(-1), 'serverfilehub_connection.html');
 });
 
+test('Server Overview refresh coalesces requests and publishes only safe server info', async (t) => {
+  let connectCalls = 0;
+  let resolveRefresh;
+  const harness = createHarness(t, async ({ url }) => {
+    connectCalls += 1;
+    if (connectCalls === 1) return successfulConnection(url);
+    return new Promise((resolve) => {
+      resolveRefresh = () => resolve({
+        ...successfulConnection(url),
+        info: {
+          version: '1.0.1',
+          platform: 'linux',
+          architecture: 'x64',
+          uptimeSeconds: 3600,
+          apiToken: 'must-not-leak'
+        }
+      });
+    });
+  }, { healthCheckIntervalMs: 60000 });
+
+  await harness.invoke('connection:connect', {
+    url: 'http://127.0.0.1:3000',
+    token: 'private-token'
+  });
+  await assert.rejects(harness.invoke('server:refresh-info'), /Open Server Overview/);
+  await harness.invoke('app:navigate', 'overview');
+
+  const first = harness.invoke('server:refresh-info');
+  const second = harness.invoke('server:refresh-info');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(connectCalls, 2);
+  resolveRefresh();
+  const [firstInfo, secondInfo] = await Promise.all([first, second]);
+
+  assert.deepEqual(firstInfo, secondInfo);
+  assert.equal(firstInfo.version, '1.0.1');
+  assert.equal(firstInfo.uptimeSeconds, 3600);
+  assert.equal(Object.hasOwn(firstInfo, 'apiToken'), false);
+  assert.equal(Object.hasOwn(harness.appState.getSnapshot().serverInfo, 'apiToken'), false);
+});
+
+test('Server Overview refresh reports safe timeout errors and updates connection state', async (t) => {
+  let connectCalls = 0;
+  const harness = createHarness(t, async ({ url, token }) => {
+    connectCalls += 1;
+    if (connectCalls === 1) return successfulConnection(url);
+    const error = new Error(`internal details containing ${token}`);
+    error.kind = 'timeout';
+    throw error;
+  }, { healthCheckIntervalMs: 60000 });
+
+  await harness.invoke('connection:connect', {
+    url: 'http://127.0.0.1:3000',
+    token: 'private-token'
+  });
+  await harness.invoke('app:navigate', 'overview');
+  await assert.rejects(
+    harness.invoke('server:refresh-info'),
+    /server did not respond in time/
+  );
+
+  const state = harness.appState.getSnapshot();
+  assert.equal(state.connectionStatus, 'connection_error');
+  assert.equal(state.lastConnectionError, 'Connection timed out.');
+  assert.doesNotMatch(JSON.stringify(state), /private-token|internal details/);
+});
+
 test('wrong credentials and server failures become safe persistent app-state errors', async (t) => {
   const harness = createHarness(t, async ({ token }) => {
     const error = new Error(`internal response included ${token}`);
@@ -182,6 +255,28 @@ test('connection monitor detects server loss and stops polling after the error',
   assert.equal(state.connectionStatus, 'connection_error');
   assert.equal(state.lastConnectionError, 'Server is unavailable or the address is incorrect.');
   assert.equal(checks, 2);
+});
+
+test('connection monitor refreshes server information automatically while connected', async (t) => {
+  let checks = 0;
+  const harness = createHarness(t, async ({ url }) => {
+    checks += 1;
+    const result = successfulConnection(url);
+    if (checks > 1) result.info.uptimeSeconds = 84;
+    return result;
+  }, { healthCheckIntervalMs: 10 });
+
+  await harness.invoke('connection:connect', {
+    url: 'http://127.0.0.1:3000',
+    token: 'private-token'
+  });
+  for (let attempt = 0; attempt < 30
+      && harness.appState.getSnapshot().serverInfo.uptimeSeconds !== 84; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+
+  assert.equal(checks, 2);
+  assert.equal(harness.appState.getSnapshot().serverInfo.uptimeSeconds, 84);
 });
 
 test('file listing IPC requires an active connection, validates paths and keeps the token in Main', async (t) => {
@@ -357,6 +452,97 @@ test('file operation IPC validates inputs and keeps credentials in Main', async 
       timeoutMs: 60000
     }
   ]);
+});
+
+test('file content IPC validates paths and versions while keeping credentials in Main', async (t) => {
+  const calls = [];
+  const harness = createHarness(t, async ({ url }) => successfulConnection(url), {
+    readFileText: async (request) => {
+      calls.push({ operation: 'read', ...request });
+      return {
+        path: request.filePath,
+        name: 'notes.txt',
+        content: 'hello',
+        version: `"sha256:${'a'.repeat(64)}"`,
+        size: 5,
+        writable: true
+      };
+    },
+    saveFileText: async (request) => {
+      if (request.content === 'stale server version') {
+        const error = new Error('private server response');
+        error.status = 409;
+        error.apiCode = 'FILE_CHANGED';
+        throw error;
+      }
+      calls.push({ operation: 'write', ...request });
+      return { path: request.filePath, version: `"sha256:${'b'.repeat(64)}"`, size: 5 };
+    },
+    previewImage: async (request) => {
+      calls.push({ operation: 'preview', ...request });
+      return { path: request.filePath, mimeType: 'image/png', base64: 'AA==', size: 1 };
+    }
+  });
+
+  await harness.invoke('connection:connect', {
+    url: 'http://127.0.0.1:3000',
+    token: 'private-content-token'
+  });
+  const opened = await harness.invoke('files:read-text', { filePath: '\\folder\\notes.txt' });
+  assert.equal(opened.path, '/folder/notes.txt');
+  assert.equal(opened.content, 'hello');
+  await assert.rejects(harness.invoke('files:read-text', { filePath: '/../outside' }), /valid server path/);
+
+  const version = `"sha256:${'a'.repeat(64)}"`;
+  const saved = await harness.invoke('files:write-text', {
+    filePath: '/folder/notes.txt',
+    content: 'world',
+    version
+  });
+  assert.equal(saved.ok, true);
+  assert.equal(saved.result.size, 5);
+  await assert.rejects(harness.invoke('files:write-text', {
+    filePath: '/folder/notes.txt',
+    content: 'bad',
+    version: 'stale'
+  }), /content or version is invalid/);
+  const conflict = await harness.invoke('files:write-text', {
+    filePath: '/folder/notes.txt',
+    content: 'stale server version',
+    version
+  });
+  assert.equal(conflict.ok, false);
+  assert.equal(conflict.code, 'FILE_CHANGED');
+  assert.match(conflict.message, /changed on the server/);
+  const preview = await harness.invoke('files:preview-image', { filePath: '/folder/picture.png' });
+  assert.equal(preview.mimeType, 'image/png');
+
+  assert.deepEqual(calls.map(({ operation, filePath, baseUrl, token, timeoutMs }) => ({
+    operation, filePath, baseUrl, token, timeoutMs
+  })), [
+    {
+      operation: 'read',
+      filePath: '/folder/notes.txt',
+      baseUrl: 'http://127.0.0.1:3000',
+      token: 'private-content-token',
+      timeoutMs: 60000
+    },
+    {
+      operation: 'write',
+      filePath: '/folder/notes.txt',
+      baseUrl: 'http://127.0.0.1:3000',
+      token: 'private-content-token',
+      timeoutMs: 60000
+    },
+    {
+      operation: 'preview',
+      filePath: '/folder/picture.png',
+      baseUrl: 'http://127.0.0.1:3000',
+      token: 'private-content-token',
+      timeoutMs: 60000
+    }
+  ]);
+  assert.doesNotMatch(JSON.stringify([opened, saved, preview]), /private-content-token/);
 });
 
 test('delete IPC requires Main-owned confirmation and reports partial results', async (t) => {
@@ -551,6 +737,59 @@ test('transfer IPC opens Main-owned dialogs and never accepts Renderer local pat
   assert.equal(folderRecord.status, 'failed');
   assert.match(folderRecord.error, /Folders and unsupported objects/);
   assert.equal(dialogCalls.filter((call) => call.type === 'save').length, 0);
+});
+
+test('trusted drops use the upload queue, skip conflicts and reject local folders or forged requests', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sfh-drop-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const first = path.join(root, 'first.txt');
+  const second = path.join(root, 'second.txt');
+  await fs.writeFile(first, 'a');
+  await fs.writeFile(second, 'b');
+  const uploads = [];
+  const dialogs = [];
+  let answer = 0;
+  const harness = createHarness(t, async ({ url }) => successfulConnection(url), {
+    listServerDirectory: async ({ directoryPath }) => ({
+      path: directoryPath, items: directoryPath === '/' ? [] : [{ name: 'first.txt' }]
+    }),
+    dialog: {
+      showMessageBox: async (_, options) => {
+        dialogs.push(options);
+        return { response: answer };
+      }
+    },
+    uploadTransfer: async ({ directoryPath, localPath, signal }) => {
+      uploads.push([directoryPath, localPath]);
+      if (directoryPath === '/archive') {
+        await new Promise((_, reject) => {
+          signal.addEventListener('abort', () => reject({ kind: 'cancelled' }), { once: true });
+        });
+      }
+    }
+  });
+  await harness.invoke('connection:connect', { url: 'http://127.0.0.1:3000', token: 'test' });
+  const input = { directoryPath: '/archive', localPaths: [first, second] };
+  await assert.rejects(harness.invoke('drag:drop', input), /file browser/);
+  await harness.invoke('app:navigate', 'files');
+  await assert.rejects(harness.handlers.get('drag:drop')({ sender: {} }, input));
+  await assert.rejects(harness.invoke('drag:drop', { ...input, token: 'other' }));
+  await assert.rejects(harness.invoke('drag:drop', { ...input, directoryPath: '/../outside' }));
+  await assert.rejects(harness.invoke('drag:drop', { ...input, localPaths: [root] }), /regular files/);
+  await assert.rejects(harness.invoke('drag:drop', { ...input, localPaths: ['relative.txt'] }));
+  await assert.rejects(harness.invoke('drag:export', { filePaths: ['/file'], localPath: first }));
+  assert.deepEqual(await harness.invoke('drag:drop', input), { cancelled: true });
+  assert.equal(uploads.length, 0);
+  answer = 1;
+  const result = await harness.invoke('drag:drop', input);
+  assert.equal(result.skipped, 1);
+  assert.equal(dialogs.length, 2);
+  assert.match(dialogs[0].detail, /first.txt/);
+  assert.deepEqual(uploads, [['/archive', second]]);
+  assert.equal((await harness.invoke('transfers:cancel', result.transferIds[0])).cancelled, true);
+  await harness.invoke('drag:drop', { ...input, directoryPath: '/' });
+  assert.deepEqual(uploads.slice(1), [['/', first], ['/', second]]);
+  assert.ok((await harness.invoke('transfers:get')).every(record => !record.localPath));
 });
 
 test('an active transfer survives navigation between Files and Transfers', async (t) => {

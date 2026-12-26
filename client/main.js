@@ -25,6 +25,7 @@ app.whenReady().then(() => {
     appState,
     getMainWindow: () => mainWindow,
     dialog,
+    dragCacheRoot: path.join(app.getPath('userData'), 'drag-cache'),
     getDownloadsPath: () => app.getPath('downloads')
   });
   mainWindow = createMainWindow(appState);

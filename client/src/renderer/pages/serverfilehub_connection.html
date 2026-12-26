@@ -170,13 +170,13 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
             <div id="saved-servers-list" class="flex flex-col gap-gutter-sm"></div>
             <p id="saved-servers-empty" data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">No saved connections yet</p>
             <template id="saved-server-template">
-              <button type="button" class="p-gutter-md rounded-md bg-dark-surface-container border border-dark-outline-variant text-left flex flex-col gap-gutter-xs transition-colors duration-state-change hover:bg-dark-surface-container-high">
+              <button type="button" data-action="connect-saved" class="p-gutter-md rounded-md bg-dark-surface-container border border-dark-outline-variant text-left flex flex-col gap-gutter-xs transition-colors duration-state-change hover:bg-dark-surface-container-high">
                 <div class="flex items-center justify-between">
                   <span data-saved-name data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface"></span>
-                  <span class="w-2 h-2 rounded-full bg-dark-outline"></span>
+                  <span data-saved-dot class="w-2 h-2 rounded-full bg-dark-outline"></span>
                 </div>
                 <span data-saved-url data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-on-surface-variant tabular-nums"></span>
-                <span data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">Saved</span>
+                <span data-saved-status role="status" class="font-body text-body-sm text-dark-on-surface-variant">Disconnected</span>
               </button>
             </template>
           </div>
@@ -190,17 +190,6 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
         <div class="w-full max-w-xl flex flex-col gap-gutter-xl">
           <div class="flex flex-col gap-gutter-xs">
             <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-dark-on-surface">Connect to Ubuntu Server</h1>
-            <p data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant">Enter your server address and API token to mount the remote workspace.</p>
-          </div>
-
-          <!-- Interactive State Preview Switcher -->
-          <div class="flex flex-wrap items-center gap-gutter-xs">
-            <span data-design-text-token="label-sm" class="font-label text-label-sm text-dark-on-surface-variant mr-gutter-xs">Preview states (demo):</span>
-            <button type="button" data-action="preview-state" data-state="disconnected" class="px-gutter-sm py-1 rounded-sm bg-dark-surface-container border border-dark-outline-variant text-dark-on-surface-variant font-label text-label-sm hover:text-dark-on-surface">Disconnected</button>
-            <button type="button" data-action="preview-state" data-state="connecting" class="px-gutter-sm py-1 rounded-sm bg-dark-surface-container border border-dark-outline-variant text-dark-on-surface-variant font-label text-label-sm hover:text-dark-on-surface">Connecting</button>
-            <button type="button" data-action="preview-state" data-state="connected" class="px-gutter-sm py-1 rounded-sm bg-dark-surface-container border border-dark-outline-variant text-dark-on-surface-variant font-label text-label-sm hover:text-dark-on-surface">Connected</button>
-            <button type="button" data-action="preview-state" data-state="auth-error" class="px-gutter-sm py-1 rounded-sm bg-dark-surface-container border border-dark-outline-variant text-dark-on-surface-variant font-label text-label-sm hover:text-dark-on-surface">Auth Error</button>
-            <button type="button" data-action="preview-state" data-state="conn-error" class="px-gutter-sm py-1 rounded-sm bg-dark-surface-container border border-dark-outline-variant text-dark-on-surface-variant font-label text-label-sm hover:text-dark-on-surface">Connection Error</button>
           </div>
 
           <!-- Form Card -->

@@ -219,17 +219,16 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
 
       <!-- Main Overview Content -->
       <main class="flex-1 flex flex-col min-w-0 bg-dark-surface">
-        <div class="px-gutter-xl py-gutter-xs border-b border-warning/40 bg-dark-surface-container text-warning font-body text-body-sm">Demo telemetry — values shown below are placeholders and are not collected from the server.</div>
         <!-- Top Bar -->
         <div class="h-14 px-gutter-xl border-b border-dark-outline-variant flex items-center justify-between gap-gutter-lg shrink-0">
           <div class="flex items-center gap-gutter-md">
             <h1 data-design-text-token="headline-md" class="font-headline text-headline-md text-dark-on-surface">Server Overview</h1>
-            <span data-design-text-token="label-sm" class="px-gutter-sm py-1 rounded-sm bg-dark-surface-container border border-dark-outline-variant text-dark-on-surface-variant font-label text-label-sm">Demo values</span>
           </div>
 
           <div class="flex items-center gap-gutter-md">
-            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-on-surface-variant tabular-nums">Demo uptime: 42d 18h 12m</span>
-            <button type="button" data-action="refresh-metrics" aria-label="Refresh telemetry" class="inline-flex items-center justify-center w-8 h-8 rounded-md bg-dark-surface-container border border-dark-outline-variant text-dark-on-surface-variant hover:bg-dark-surface-container-high hover:text-dark-on-surface">
+            <span id="overview-uptime" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-on-surface-variant tabular-nums">Uptime: Not available</span>
+            <span id="overview-refresh-status" data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">Auto-refresh: 15 seconds</span>
+            <button type="button" data-action="refresh-server-info" aria-label="Refresh server information" class="inline-flex items-center justify-center w-8 h-8 rounded-md bg-dark-surface-container border border-dark-outline-variant text-dark-on-surface-variant hover:bg-dark-surface-container-high hover:text-dark-on-surface">
               <span class="material-symbols-outlined text-[18px]">refresh</span>
             </button>
           </div>
@@ -241,22 +240,14 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
           <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="lg:col-span-2 p-gutter-lg rounded-lg bg-dark-surface-container-low border border-dark-outline-variant flex flex-col gap-gutter-md">
             <header class="flex items-center justify-between">
               <div class="flex flex-col gap-gutter-xs">
-                <h2 data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface">CPU Usage</h2>
-                <span data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">AMD EPYC 7763 • 8 vCPU • 2.45 GHz</span>
+                <h2 data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface">CPU Information</h2>
+                <span id="cpu-summary" data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">CPU model and core count: Not available</span>
               </div>
-              <span id="cpu-val" data-design-text-token="display-lg" class="font-display text-display-lg text-accent tabular-nums">34%</span>
+              <span id="cpu-val" data-design-text-token="display-lg" class="font-display text-display-lg text-accent tabular-nums">Not available</span>
             </header>
-            <div class="h-36 w-full rounded-md bg-dark-surface-container border border-dark-outline-variant p-gutter-sm flex items-end">
-              <svg viewBox="0 0 400 100" class="w-full h-full overflow-visible" preserveAspectRatio="none">
-                <defs>
-                  <linearGradient id="cpuGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stop-color="#4F8CFF" stop-opacity="0.28"></stop>
-                    <stop offset="100%" stop-color="#4F8CFF" stop-opacity="0.0"></stop>
-                  </linearGradient>
-                </defs>
-                <path d="M0,72 L40,68 L80,55 L120,62 L160,40 L200,48 L240,35 L280,50 L320,42 L360,58 L400,46 L400,100 L0,100 Z" fill="url(#cpuGrad)"></path>
-                <polyline fill="none" stroke="#4F8CFF" stroke-width="2" points="0,72 40,68 80,55 120,62 160,40 200,48 240,35 280,50 320,42 360,58 400,46"></polyline>
-              </svg>
+            <div class="h-36 w-full rounded-md bg-dark-surface-container border border-dark-outline-variant p-gutter-lg flex flex-col justify-center gap-gutter-sm">
+              <div class="flex justify-between"><span class="text-dark-on-surface-variant">Architecture</span><span id="cpu-architecture" class="font-mono text-dark-on-surface">Not available</span></div>
+              <div class="flex justify-between"><span class="text-dark-on-surface-variant">CPU load</span><span class="text-dark-on-surface">Not available</span></div>
             </div>
           </article>
 
@@ -264,17 +255,19 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
           <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="p-gutter-lg rounded-lg bg-dark-surface-container-low border border-dark-outline-variant flex flex-col justify-between gap-gutter-md">
             <header class="flex items-center justify-between">
               <h2 data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface">RAM Usage</h2>
-              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-accent tabular-nums">35.6%</span>
+              <span class="font-mono text-mono-sm text-dark-on-surface-variant">Not available</span>
             </header>
             <div class="flex flex-col gap-gutter-sm">
-              <span id="ram-val" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-dark-on-surface tabular-nums">11.4 / 32.0 GB</span>
-              <div class="w-full h-2.5 rounded-full bg-dark-surface-container overflow-hidden">
-                <div class="h-full bg-accent rounded-full" style="width: 35.6%"></div>
+              <span id="ram-val" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-dark-on-surface tabular-nums">Total: Not available</span>
+              <div class="flex flex-col gap-gutter-xs font-body text-body-sm text-dark-on-surface-variant">
+                <span>Used: Not available</span>
+                <span>Free: Not available</span>
+                <span>Available: Not available</span>
               </div>
             </div>
             <div class="flex items-center justify-between pt-gutter-sm border-t border-dark-outline-variant text-dark-on-surface-variant">
-              <span data-design-text-token="body-sm" class="font-body text-body-sm">Cached: 6.2 GB</span>
-              <span data-design-text-token="body-sm" class="font-body text-body-sm">Swap: 0.0 / 4.0 GB</span>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm">Memory metrics unavailable</span>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm">Not provided by API</span>
             </div>
           </article>
 
@@ -285,28 +278,10 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
               <span class="material-symbols-outlined text-[18px] text-dark-on-surface-variant">hard_drive</span>
             </header>
             <div class="flex flex-col gap-gutter-md">
-              <div class="flex flex-col gap-gutter-xs">
-                <div class="flex justify-between">
-                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-on-surface">/dev/nvme0n1p1</span>
-                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-on-surface-variant tabular-nums">68% (340 / 500 GB)</span>
-                </div>
-                <div class="w-full h-2 rounded-full bg-dark-surface-container overflow-hidden">
-                  <div class="h-full bg-accent rounded-full" style="width: 68%"></div>
-                </div>
-              </div>
-              <div class="flex flex-col gap-gutter-xs">
-                <div class="flex justify-between">
-                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-on-surface">/mnt/data</span>
-                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-on-surface-variant tabular-nums">41% (820 GB / 2 TB)</span>
-                </div>
-                <div class="w-full h-2 rounded-full bg-dark-surface-container overflow-hidden">
-                  <div class="h-full bg-success rounded-full" style="width: 41%"></div>
-                </div>
-              </div>
-              <div class="flex justify-between pt-gutter-xs border-t border-dark-outline-variant">
-                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-on-surface-variant">/dev/sr0 (DVD)</span>
-                <span data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">No disc inserted</span>
-              </div>
+              <div class="flex justify-between"><span class="text-dark-on-surface-variant">Total capacity</span><span class="text-dark-on-surface">Not available</span></div>
+              <div class="flex justify-between"><span class="text-dark-on-surface-variant">Used</span><span class="text-dark-on-surface">Not available</span></div>
+              <div class="flex justify-between"><span class="text-dark-on-surface-variant">Free</span><span class="text-dark-on-surface">Not available</span></div>
+              <div class="pt-gutter-xs border-t border-dark-outline-variant text-dark-on-surface-variant">Disk metrics are not provided by the server API.</div>
             </div>
           </article>
 
@@ -314,24 +289,19 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
           <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="p-gutter-lg rounded-lg bg-dark-surface-container-low border border-dark-outline-variant flex flex-col justify-between gap-gutter-md">
             <header class="flex items-center justify-between">
               <h2 data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface">Network Activity</h2>
-              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-on-surface-variant">eth0 • 1 Gbps</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-on-surface-variant">Not available</span>
             </header>
             <div class="grid grid-cols-2 gap-gutter-md">
               <div class="p-gutter-md rounded-md bg-dark-surface-container border border-dark-outline-variant flex flex-col gap-gutter-xs">
                 <span data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">Inbound</span>
-                <span data-design-text-token="title-md" class="font-mono text-title-md text-accent tabular-nums">84.2 MB/s</span>
+                <span data-design-text-token="title-md" class="font-mono text-title-md text-accent tabular-nums">Not available</span>
               </div>
               <div class="p-gutter-md rounded-md bg-dark-surface-container border border-dark-outline-variant flex flex-col gap-gutter-xs">
                 <span data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">Outbound</span>
-                <span data-design-text-token="title-md" class="font-mono text-title-md text-success tabular-nums">19.6 MB/s</span>
+                <span data-design-text-token="title-md" class="font-mono text-title-md text-success tabular-nums">Not available</span>
               </div>
             </div>
-            <div class="h-16 w-full rounded-md bg-dark-surface-container border border-dark-outline-variant p-gutter-xs">
-              <svg viewBox="0 0 300 50" class="w-full h-full" preserveAspectRatio="none">
-                <polyline fill="none" stroke="#4F8CFF" stroke-width="2" points="0,38 30,32 60,22 90,28 120,14 150,20 180,16 210,25 240,12 270,18 300,15"></polyline>
-                <polyline fill="none" stroke="#22C55E" stroke-width="1.5" points="0,44 30,40 60,42 90,36 120,38 150,35 180,40 210,34 240,38 270,32 300,36"></polyline>
-              </svg>
-            </div>
+            <div class="h-16 w-full rounded-md bg-dark-surface-container border border-dark-outline-variant p-gutter-md flex items-center justify-center text-body-sm text-dark-on-surface-variant">Traffic counters are not provided by the server API.</div>
           </article>
 
           <!-- System Info Card -->
@@ -343,19 +313,39 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
             <dl class="flex flex-col gap-gutter-sm">
               <div class="flex justify-between">
                 <dt data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">Hostname</dt>
-                <dd data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-on-surface">prod-ubuntu-01</dd>
+                <dd class="font-mono text-mono-sm text-dark-on-surface">Not available</dd>
               </div>
               <div class="flex justify-between">
-                <dt data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">OS</dt>
-                <dd data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface">Ubuntu 24.04.1 LTS</dd>
+                <dt data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">OS Version</dt>
+                <dd data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface">Not available</dd>
               </div>
               <div class="flex justify-between">
                 <dt data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">Kernel</dt>
-                <dd data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-on-surface">6.8.0-45-generic</dd>
+                <dd data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-on-surface">Not available</dd>
               </div>
               <div class="flex justify-between">
                 <dt data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">Load Average</dt>
-                <dd data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-on-surface tabular-nums">1.12, 0.98, 0.84</dd>
+                <dd data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-on-surface tabular-nums">Not available</dd>
+              </div>
+              <div class="flex justify-between">
+                <dt data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">Platform</dt>
+                <dd id="overview-platform" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-on-surface">Not available</dd>
+              </div>
+              <div class="flex justify-between">
+                <dt data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">Architecture</dt>
+                <dd id="overview-architecture" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-on-surface">Not available</dd>
+              </div>
+              <div class="flex justify-between">
+                <dt data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">Node.js</dt>
+                <dd id="overview-node-version" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-on-surface">Not available</dd>
+              </div>
+              <div class="flex justify-between">
+                <dt data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">API Version</dt>
+                <dd id="overview-version" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-on-surface">Not available</dd>
+              </div>
+              <div class="flex justify-between gap-gutter-md">
+                <dt data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">Root Directory</dt>
+                <dd id="overview-root-dir" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-on-surface text-right break-all">Not available</dd>
               </div>
             </dl>
           </article>
