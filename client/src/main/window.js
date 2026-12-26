@@ -1,4 +1,4 @@
-const { BrowserWindow } = require('electron');
+const { app, BrowserWindow } = require('electron');
 const path = require('node:path');
 const { fileURLToPath } = require('node:url');
 const { PAGE_FILES } = require('./appState');
@@ -25,6 +25,7 @@ function pageFromUrl(url) {
 
 function createMainWindow(appState) {
   const initialPage = appState.getInitialPage();
+  const iconDirectory = app.isPackaged ? process.resourcesPath : path.resolve(__dirname, '../../..');
   const window = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -33,6 +34,7 @@ function createMainWindow(appState) {
     autoHideMenuBar: true,
     backgroundColor: '#0d1117',
     title: 'ServerFileHub',
+    icon: path.join(iconDirectory, 'logo_no_back.png'),
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload', 'preload.js'),
       contextIsolation: true,

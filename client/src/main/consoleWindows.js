@@ -27,9 +27,11 @@ function createConsoleWindows(ipcMain, getConnection, getLanguage) {
       throw Object.assign(new Error(), { clientMessage: 'Connect over HTTPS to open a remote console.' });
     }
     if (windows.size >= 4) throw Object.assign(new Error(), { clientMessage: 'Close a console window first.' });
-    const { BrowserWindow } = require('electron');
+    const { app, BrowserWindow } = require('electron');
+    const iconDirectory = app.isPackaged ? process.resourcesPath : path.resolve(__dirname, '../../..');
     const window = new BrowserWindow({
       width: 1040, height: 660, minWidth: 560, minHeight: 380,
+      icon: path.join(iconDirectory, 'logo_no_back.png'),
       title: 'Console — ' + url.host, autoHideMenuBar: true, backgroundColor: '#11131a',
       webPreferences: {
         preload: path.join(__dirname, '..', 'preload', 'console.js'),

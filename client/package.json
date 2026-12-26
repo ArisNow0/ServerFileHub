@@ -35,11 +35,15 @@
       {
         "from": "../logo.png",
         "to": "logo.png"
+      },
+      {
+        "from": "../logo_no_back.png",
+        "to": "logo_no_back.png"
       }
     ],
     "npmRebuild": false,
     "win": {
-      "signAndEditExecutable": false
+      "icon": "build/icon.ico"
     }
   },
   "devDependencies": {
