@@ -11,3 +11,5 @@ node scripts\build-release.cjs %*
 set "RESULT=%ERRORLEVEL%"
 if "%~1"=="" pause
 exit /b %RESULT%
+
+#  .\build.bat {client version} {server version}

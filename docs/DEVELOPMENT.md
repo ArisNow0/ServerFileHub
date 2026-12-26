@@ -1,61 +1,62 @@
-# Разработка
+**# Development**
 
-## Среда
+**## Environment**
 
-Используйте Node.js 24 LTS и pnpm 11.25.0. Пакеты `server` и `client` объединены рабочим пространством pnpm; общий файл `pnpm-lock.yaml` фиксирует версии зависимостей.
+Use Node.js 24 LTS and pnpm 11.25.0. The `server` and `client` packages are combined into a pnpm workspace; the shared `pnpm-lock.yaml` file locks dependency versions.
 
-## Команды
+**## Commands**
 
 ```powershell
 pnpm install --frozen-lockfile
 ```
 
-Workspace разрешает установочные скрипты Electron, Koffi и electron-winstaller. Для разработки клиента устанавливайте зависимости без `--ignore-scripts`.
+The workspace allows installation scripts for Electron, Koffi, and electron-winstaller. When developing the client, install dependencies without `--ignore-scripts`.
 
-Для локальной конфигурации скопируйте `server/.env.example` в `server/.env`. Задайте существующий абсолютный путь в `ROOT_DIR`, непустой случайный `API_TOKEN`, а также `HOST`, `PORT` и `NODE_ENV`. Переменные окружения имеют приоритет над значениями из файла. Пустой токен, неверный порт или несуществующий корень блокируют запуск.
+For local configuration, copy `server/.env.example` to `server/.env`. Set an existing absolute path in `ROOT_DIR`, a non-empty random `API_TOKEN`, as well as `HOST`, `PORT`, and `NODE_ENV`. Environment variables take precedence over values from the file. An empty token, invalid port, or non-existent root directory will prevent startup.
 
-Лимит upload задаётся `MAX_UPLOAD_SIZE` в байтах. По умолчанию используется 10 ГиБ (`10737418240` байт). Значение можно изменить в `server/.env`, например `MAX_UPLOAD_SIZE=21474836480` для лимита 20 ГиБ; после изменения перезапустите сервер. На диске сервера также должно хватать свободного места.
+The upload limit is configured through `MAX_UPLOAD_SIZE` in bytes. The default is 10 GiB (`10737418240` bytes). The value can be changed in `server/.env`, for example, `MAX_UPLOAD_SIZE=21474836480` for a 20 GiB limit; restart the server after making changes. The server disk must also have sufficient free space.
 
-Запуск из корня проекта
+Run from the project root:
 
 ```powershell
 npm run dev
 npm start
 ```
 
-Команды запуска выполняются по отдельности. Для проверки ответа используйте `curl http://localhost:3000/api/health`. В PowerShell можно вызвать `curl.exe`.
+Run these commands separately. To check the response, use `curl [http://localhost:3000/api/health](http://localhost:3000/api/health)`. In PowerShell, you can invoke `curl.exe`.
 
-Авторизация выполняется заголовком `Authorization: Bearer <API_TOKEN>` только на защищённых маршрутах. `/api/health` остаётся общедоступным.
+Authentication is performed using the `Authorization: Bearer <API_TOKEN>` header only on protected routes. `/api/health` remains publicly accessible.
 
 ```powershell
-curl.exe -H "Authorization: Bearer <ВАШ_API_TOKEN>" http://localhost:3000/api/server/info
+curl.exe -H "Authorization: Bearer <YOUR_API_TOKEN>" [http://localhost:3000/api/server/info](http://localhost:3000/api/server/info)
 ```
 
-Модуль `fsGuard` разрешает операции только в пределах `ROOT_DIR`, нормализует относительные и абсолютные пути, проверяет существующие компоненты и символические ссылки. Несуществующий конечный путь допускается для будущего создания. Операции над самим `ROOT_DIR` запрещены.
+The `fsGuard` module allows operations only within `ROOT_DIR`, normalizes relative and absolute paths, and checks existing path components and symbolic links. A non-existent final path is allowed for future creation. Operations on `ROOT_DIR` itself are prohibited.
 
-Модуль `fileService` выполняет файловые операции через `fs/promises`; HTTP-маршруты находятся в `routes/files.js`. Для списка и stat используется `lstat`, поэтому символические ссылки не раскрывают содержимое цели. Создание пустого файла выполняется с exclusive-флагом, переименование проверяет объект назначения перед операцией, а рекурсивное удаление обрабатывает дочерние ссылки как отдельные объекты.
+The `fileService` module performs file operations through `fs/promises`; HTTP routes are located in `routes/files.js`. `lstat` is used for list and stat operations, so symbolic links do not expose the contents of their targets. Empty file creation uses the exclusive flag, renaming checks the destination object before the operation, and recursive deletion processes child links as separate objects.
 
-Редактор использует ограниченные `/api/files/read` и `/api/files/write`: только обычные UTF-8-файлы до 1 МиБ. Содержимое проверяется по SHA-256 версии, а сохранение выполняется во временный файл с последующим `rename`. Предпросмотр `/api/files/preview` принимает только изображения известных расширений размером до 8 МиБ. Символические ссылки для этих операций запрещены; Renderer вызывает их только через конкретные Preload/IPC методы, а Bearer-токен остаётся в Main Process.
+The editor uses the restricted `/api/files/read` and `/api/files/write` endpoints: regular UTF-8 files only, up to 1 MiB. Content is validated using its SHA-256 version, and saving is performed through a temporary file followed by `rename`. The `/api/files/preview` endpoint accepts only images with recognized extensions and a maximum size of 8 MiB. Symbolic links are prohibited for these operations; the Renderer invokes them only through specific Preload/IPC methods, while the Bearer token remains in the Main Process.
 
-Локальный `prismjs` подключается только с нужными языковыми грамматиками для подсветки кода в редакторе. Файлы не исполняются. Текстовый редактор остаётся ограниченным по размеру; неизвестные типы предлагаются к скачиванию.
+Local `prismjs` is included only with the required language grammars for syntax highlighting in the editor. Files are not executed. The text editor remains size-limited; unknown file types are offered for download.
 
-Безопасность guard основана на проверке перед операцией. Если каталог или ссылка меняется после проверки (TOCTOU), простая проверка не может полностью устранить гонку: при реализации файловых операций нужны повторная проверка и, при возможности, файловые дескрипторы или привязка к каталогу через операционную систему.
-Версионная проверка записи сериализует конкурирующие сохранения в одном процессе, но не является межпроцессной блокировкой. Внешний процесс может изменить файл между последней проверкой и атомарным `rename`; Node.js не предоставляет здесь переносимого `openat2`-подобного сравнения и замены относительно закреплённого дескриптора каталога.
+Guard security is based on validation before an operation. If a directory or symbolic link changes after validation (TOCTOU), a simple check cannot fully eliminate the race condition: file operations require repeated validation and, where possible, file descriptors or OS-level directory-relative access.
 
-## Переводы
+Write version validation serializes competing saves within a single process, but it is not an inter-process lock. An external process can modify a file between the final validation and the atomic `rename`; Node.js does not provide a portable `openat2`-like comparison and replacement mechanism relative to a pinned directory descriptor here.
 
-Словари находятся в `client/src/locales/`. Ключом служит исходная английская строка. В `en.json` значение совпадает с ключом. В переводах меняйте только значения и сохраняйте переменные вроде `{name}` и `{count}`. Если перевода нет, интерфейс показывает английский текст.
+**## Translations**
 
-Для нового языка скопируйте `en.json` в той же папке и назовите копию по коду языка BCP 47, например `fr.json` или `pt-BR.json`. Переведите значения и проверьте ключи и переменные. После перезапуска клиент автоматически добавит язык в Settings → General → Interface language.
+Dictionaries are located in `client/src/locales/`. The original English string serves as the key. In `en.json`, the value matches the key. In translations, change only the values and preserve variables such as `{name}` and `{count}`. If a translation is unavailable, the interface displays the English text.
 
-## Порядок работы
+To add a new language, copy `en.json` into the same directory and name the copy using the BCP 47 language code, for example, `fr.json` or `pt-BR.json`. Translate the values and verify the keys and variables. After restarting, the client will automatically add the language to Settings → General → Interface language.
 
-1. Backend Core: запуск HTTP-сервера и чтение конфигурации.
-2. File API: просмотр и изменение файлов.
-3. Transfer API: потоковая передача, копирование и перемещение.
-4. Electron: окно, подключение и обмен сообщениями между процессами.
-5. File Manager UI: навигация и файловые операции.
-6. Advanced UX: очередь, поиск, сортировка и горячие клавиши.
-7. Сборка и установка.
+**## Development Workflow**
 
-Каждый этап сопровождается локальными проверками. Проверка на Ubuntu проводится отдельно при наличии сервера.
+1. Backend Core: HTTP server startup and configuration loading.
+2. File API: browsing and modifying files.
+3. Transfer API: streaming transfers, copying, and moving.
+4. Electron: window, connection, and inter-process communication.
+5. File Manager UI: navigation and file operations.
+6. Advanced UX: queue, search, sorting, and keyboard shortcuts.
+7. Build and installation.
+
+Each stage is accompanied by local checks. Testing on Ubuntu is performed separately when a server is available.

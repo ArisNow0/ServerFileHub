@@ -1,144 +1,144 @@
-# Electron-клиент
+**# Electron Client**
 
-## Установка
+**## Installation**
 
-Из корня проекта при наличии pnpm:
+From the project root, if pnpm is available:
 
 ```powershell
 pnpm install --frozen-lockfile
 ```
 
-В этой среде также доступны npm-команды:
+npm commands are also available in this environment:
 
 ```powershell
 npm.cmd --prefix client start
 ```
 
-Не используйте `--ignore-scripts`: Electron загружает бинарник `electron.exe` во время postinstall. Если политика пакетов блокирует build scripts, разрешите `electron` (`pnpm approve-builds electron`) и повторите установку. Чтобы проверить установку, используйте `pnpm --filter server-file-hub-client exec electron --version`.
+Do not use `--ignore-scripts`: Electron downloads the `electron.exe` binary during postinstall. If the package policy blocks build scripts, approve `electron` (`pnpm approve-builds electron`) and repeat the installation. To verify the installation, use `pnpm --filter server-file-hub-client exec electron --version`.
 
-Electron запускается из корня:
+Electron can be launched from the project root:
 
 ```powershell
 npm run dev:client
 ```
 
-Или из каталога `client`:
+Or from the `client` directory:
 
 ```powershell
 npm start
 ```
 
-Перед подключением запустите Ubuntu API и задайте существующий `ROOT_DIR`, непустой `API_TOKEN` и нужный `PORT`.
+Before connecting, start the Ubuntu API and configure an existing `ROOT_DIR`, a non-empty `API_TOKEN`, and the required `PORT`.
 
-## Подключение
+**## Connection**
 
-На экране Connection укажите имя хоста или IP-адрес и порт сервера, например:
+On the Connection screen, enter the server hostname or IP address and port, for example:
 
 ```text
 Address: 192.168.1.100
+
 Port: 3000
 ```
 
-Введите Bearer-токен из `API_TOKEN`. Токен передаётся в заголовке `Authorization: Bearer ...`; он не включается в URL.
+Enter the Bearer token from `API_TOKEN`. The token is transmitted in the `Authorization: Bearer ...` header; it is not included in the URL.
 
-Клиент последовательно проверяет `/api/health` и `/api/server/info`. При успешном подключении отображаются адрес, версия API, Node.js, платформа и uptime, после чего открывается экран Files. Для возврата к форме используйте карточку подключения в боковом меню. Между страницами приложение переходит в том же окне.
+The client sequentially checks `/api/health` and `/api/server/info`. After a successful connection, the address, API version, Node.js version, platform, and uptime are displayed, and the Files screen opens. To return to the form, use the connection card in the sidebar. The application navigates between pages within the same window.
 
-Чекбокс сохранения записывает адрес и токен. Сохранённые серверы отображаются на странице Connection; выбор сохранённой записи подключает её без показа токена. При недоступном `safeStorage` токен не сохраняется открытым текстом.
+The save checkbox stores the address and token. Saved servers are displayed on the Connection page; selecting a saved entry connects to it without displaying the token. If `safeStorage` is unavailable, the token is not stored in plaintext.
 
-## Сохранение
+**## Storage**
 
-Адрес и название подключения сохраняются в файле настроек Electron. API-токен шифруется через Electron `safeStorage` и сохраняется отдельно. Обычный JSON не содержит токен.
+The address and connection name are stored in an Electron settings file. The API token is encrypted using Electron `safeStorage` and stored separately. The regular JSON file does not contain the token.
 
-Если `safeStorage` недоступен, сохранение не выполняется. Подключение без сохранения остаётся доступно. Не храните токены в репозитории и не отправляйте их через URL.
+If `safeStorage` is unavailable, saving is skipped. Connecting without saving remains available. Do not store tokens in the repository or send them through URLs.
 
-Удаление сохранённого подключения удаляет адрес и связанный секрет.
+Deleting a saved connection removes its address and associated secret.
 
-## Безопасность
+**## Security**
 
 - `contextIsolation: true`
 - `nodeIntegration: false`
 - `sandbox: true`
-- Renderer не получает Node.js API.
-- Preload предоставляет только ограниченные методы подключения, навигации, получения списка файлов и хранения.
-- Токены не включаются в логи и не передаются в URL.
+- The Renderer does not receive Node.js APIs.
+- Preload exposes only restricted methods for connection, navigation, file listing, and storage.
+- Tokens are not included in logs or transmitted through URLs.
 
-## Состояние и навигация Stage 6.2
+**## State and Navigation Stage 6.2**
 
-Main Process владеет единым состоянием приложения: `connectionStatus`, `currentPage`, `serverInfo` и `lastConnectionError`. Статус принимает значения `disconnected`, `connecting`, `connected`, `auth_error` или `connection_error`. Renderer получает только снимок состояния без API Token; секрет остаётся в Main Process, а сохранённые токены загружаются через `safeStorage`.
+The Main Process owns the application's unified state: `connectionStatus`, `currentPage`, `serverInfo`, and `lastConnectionError`. The status can be `disconnected`, `connecting`, `connected`, `auth_error`, or `connection_error`. The Renderer receives only a state snapshot without the API Token; the secret remains in the Main Process, and saved tokens are loaded through `safeStorage`.
 
-Переходы Connection, Files, Transfers и Server Overview выполняются через ограниченный IPC-метод перехода и загружаются в том же BrowserWindow. Без активного соединения Main Process направляет переходы на Connection. После проверки `/api/health` и авторизованного `/api/server/info` приложение открывает Files. Соединение периодически перепроверяется; после потери связи состояние меняется на ошибку, а приложение возвращается на Connection. На Connection кнопка Disconnect завершает соединение.
+Navigation between Connection, Files, Transfers, and Server Overview is performed through a restricted IPC navigation method, with pages loaded in the same BrowserWindow. Without an active connection, the Main Process redirects navigation to Connection. After checking `/api/health` and the authenticated `/api/server/info`, the application opens Files. The connection is periodically rechecked; after losing connectivity, the state changes to an error and the application returns to Connection. On Connection, the Disconnect button terminates the connection.
 
-Общие уведомления имеют уровни Success, Error, Warning и Info. Ошибки подключения остаются на экране до закрытия пользователем; уведомления остальных уровней скрываются автоматически. Диагностика Main Process не включает API Token.
+Global notifications have Success, Error, Warning, and Info levels. Connection errors remain on screen until dismissed by the user; notifications of other levels disappear automatically. Main Process diagnostics do not include the API Token.
 
-## Файловый браузер Stage 6.3
+**## File Browser Stage 6.3**
 
-Если на сервере задан `ROOT_DIRS`, верхняя строка Files показывает вкладки дисков и папок. Locations и `..` на верхнем уровне возвращают к списку. При включённом Remember directory каждая вкладка помнит свой последний каталог до отключения от сервера. Перетащите файл на вкладку, чтобы перенести его в этот каталог, или удерживайте Ctrl для копирования. В поле назначения указывайте путь с названием вкладки, например `/Backup/photos`.
+If `ROOT_DIRS` is configured on the server, the top bar in Files displays drive and folder tabs. Locations and `..` at the top level return to the location list. When Remember directory is enabled, each tab remembers its last directory until disconnected from the server. Drag a file onto a tab to move it into that directory, or hold Ctrl to copy it. In the destination field, specify a path including the location name, for example `/Backup/photos`.
 
-- Страница Files загружает текущий каталог через `GET /api/files/list?path=...`. Запрос проходит через отдельный IPC-метод; Bearer-токен остаётся в Main Process.
-- Каталог открывается двойным щелчком по папке; breadcrumbs и `Backspace`/`Alt+Left` возвращают к родительскому каталогу. Кнопка Refresh повторяет запрос.
-- List/Grid, поиск по текущему каталогу, сортировка по имени/типу/размеру/дате и выделение работают локально по полученному списку.
-- `Ctrl+A`/`Cmd+A` выделяет видимые результаты поиска, `Ctrl`/`Cmd`+щелчок добавляет или снимает выделение, `Shift`+щелчок выделяет диапазон, `Escape` снимает выделение.
-- В список включаются только сведения из ответа API. Отсутствующие значения показываются как `—`; имена файлов выводятся как текст, не как HTML.
-- При ошибке список сохраняется; уведомление объясняет проблему, а Refresh позволяет повторить загрузку.
+- The Files page loads the current directory through `GET /api/files/list?path=...`. The request goes through a dedicated IPC method; the Bearer token remains in the Main Process.
+- A directory opens with a double-click on a folder; breadcrumbs and `Backspace`/`Alt+Left` return to the parent directory. The Refresh button repeats the request.
+- List/Grid, current-directory search, sorting by name/type/size/date, and selection operate locally on the retrieved list.
+- `Ctrl+A`/`Cmd+A` selects visible search results, `Ctrl`/`Cmd`+click adds or removes items from the selection, `Shift`+click selects a range, and `Escape` clears the selection.
+- The list includes only information from the API response. Missing values are displayed as `—`; file names are rendered as text, not HTML.
+- If an error occurs, the list is preserved; a notification explains the problem, and Refresh allows the request to be repeated.
 
-## Операции с файлами Stage 6.4
+**## File Operations Stage 6.4**
 
-- New Folder и New File создают пустую папку или файл в текущем каталоге. Rename доступен для одного выбранного файла или папки через контекстное меню.
-- Delete обрабатывает выделенные элементы последовательно. Main Process показывает системное подтверждение до запроса; удаление папки включает её содержимое только после подтверждения. Для каждого элемента показывается результат, в том числе при частичном успехе.
-- Copy и Move принимают целевой root-relative путь каталога, например `/backups`; имя источника сохраняется. Массовые операции выполняются по одному объекту за запрос, а конфликты и ошибки остаются видимыми.
-- Copy Path помещает серверный путь выбранного объекта в локальный буфер обмена.
-- Все операции проходят через отдельные методы Preload/IPC и ServerClient. API Token остаётся в Main Process; Main Process проверяет входные пути и имена, а сервер повторно проверяет безопасность путей и файловую систему.
-- Файловые операции используют существующие `/api/files/mkdir`, `/create`, `/rename`, `/delete`, `/copy` и `/move`. Перезапись при Copy/Move не выполняется; перенос/копирование каталога в самого себя или его потомка запрещено.
+- New Folder and New File create an empty folder or file in the current directory. Rename is available for a single selected file or folder through the context menu.
+- Delete processes selected items sequentially. The Main Process displays a system confirmation dialog before the request; deleting a folder includes its contents only after confirmation. The result is displayed for each item, including in cases of partial success.
+- Copy and Move accept a target root-relative directory path, for example `/backups`; the source name is preserved. Bulk operations are performed one object per request, and conflicts and errors remain visible.
+- Copy Path places the selected object's server path into the local clipboard.
+- All operations go through dedicated Preload/IPC and ServerClient methods. The API Token remains in the Main Process; the Main Process validates input paths and names, while the server independently revalidates path and filesystem security.
+- File operations use the existing `/api/files/mkdir`, `/create`, `/rename`, `/delete`, `/copy`, and `/move` endpoints. Overwriting during Copy/Move is not performed; copying or moving a directory into itself or one of its descendants is prohibited.
 
-## Передачи файлов Stage 6.5
+**## File Transfers Stage 6.5**
 
-- Upload открывает системный диалог выбора файлов в Main Process; целевой каталог задаётся root-relative путём. Download открывает отдельный Save Dialog для каждого выбранного файла; папки и символические ссылки не скачиваются как файлы.
-- Передачи идут потоками через ServerClient. Download сохраняет файл рядом с выбранным местом назначения под временным именем и публикует его после проверки размера.
-- Main Process хранит очередь и историю завершённых задач до закрытия приложения. По умолчанию одновременно выполняются две задачи. Незавершённые передачи с поддержкой Resume восстанавливаются из журнала.
-- Cancel останавливает поток и отложенные попытки, удаляет локальную частичную копию и запрашивает удаление сессии Upload. Если сервер недоступен, сессия истекает через 24 часа.
+- Upload opens a system file selection dialog in the Main Process; the destination directory is specified using a root-relative path. Download opens a separate Save Dialog for each selected file; directories and symbolic links are not downloaded as files.
+- Transfers use streams through ServerClient. Download saves the file alongside the selected destination under a temporary name and publishes it after verifying its size.
+- The Main Process stores the queue and history of completed tasks until the application is closed. By default, two tasks run simultaneously. Incomplete transfers that support Resume are restored from the journal.
+- Cancel stops the stream and scheduled retries, removes the local partial copy, and requests deletion of the Upload session. If the server is unavailable, the session expires after 24 hours.
 
-## Drag & Drop Stage 7.1–7.3
+**## Drag & Drop Stage 7.1–7.3**
 
-- В Files перетащите строку или плитку на папку, чтобы переместить объект. Удерживайте Ctrl при отпускании кнопки для копирования. Если исходный объект выделен, действие применяется к выделению. При конфликте можно отменить операцию или пропустить совпадающие имена.
-- Из Проводника перетащите до 100 файлов на папку или в пустую область списка. В последнем случае загрузка идёт в открытый каталог. Локальные папки и ссылки отклоняются. Загрузка и отмена доступны в Transfers.
-- Для выгрузки в Windows нажмите на значок монитора рядом с именем файла. Клиент скачает временную копию через Transfers. После появления зелёной галочки перетащите значок в Проводник или на рабочий стол. Для нескольких файлов выделите их и используйте значок одного из выделенных файлов.
-- Подготовленные копии доступны для повторного жеста пять минут. После передачи путей Windows клиент хранит временные файлы до очистки по истечении 24 часов. Проверка выполняется при запуске и каждый час. Electron не сообщает конечный путь и результат системного Drop.
+- In Files, drag a row or tile onto a folder to move the object. Hold Ctrl while releasing the mouse button to copy it. If the source object is selected, the operation applies to the entire selection. In case of a conflict, you can cancel the operation or skip items with duplicate names.
+- Drag up to 100 files from Windows Explorer onto a folder or an empty area of the list. In the latter case, files are uploaded to the currently open directory. Local folders and links are rejected. Upload and cancellation are available in Transfers.
+- To transfer files to Windows, click the monitor icon next to a file name. The client downloads a temporary copy through Transfers. Once the green checkmark appears, drag the icon into Explorer or onto the desktop. To transfer multiple files, select them and use the icon of one of the selected files.
+- Prepared copies are available for another drag gesture for five minutes. After Windows paths are transferred, the client stores temporary files until cleanup after 24 hours. Checks are performed at startup and every hour. Electron does not report the final path or result of the system Drop operation.
 
-## Буфер обмена и клавиши Files
+**## Clipboard and Files Keyboard Shortcuts**
 
-- Ctrl+C и Ctrl+X сохраняют выделенные серверные пути в памяти текущего подключения. Вырезанные элементы отображаются полупрозрачными. Ctrl+V копирует или перемещает их в открытую папку. После частичного переноса в буфере остаются только неперенесённые пути.
-- В Windows клиент читает список файлов Проводника через CF_HDROP. Новая системная копия файлов получает приоритет над ранее выбранными серверными объектами. Ctrl+V загружает до 100 обычных файлов через Transfers. При вырезании в Проводнике исходные файлы остаются на компьютере.
-- Для сохранения серверных файлов на ПК выберите Paste to Windows в контекстном меню Files. Клиент открывает диалог сохранения для каждого файла. Для выгрузки папок сначала создайте архив на сервере.
-- Ctrl+A выделяет видимые элементы. F2 переименовывает, Delete запрашивает подтверждение удаления, Ctrl+Shift+N создаёт папку, Enter открывает объект, Backspace возвращает в родительскую папку, Ctrl+R обновляет список. Escape закрывает диалог или снимает выделение. В полях ввода и редакторе действуют текстовые команды.
+- Ctrl+C and Ctrl+X store selected server paths in the memory of the current connection. Cut items are displayed semi-transparently. Ctrl+V copies or moves them into the currently open folder. After a partial move, only paths that were not moved remain in the clipboard.
+- On Windows, the client reads the Explorer file list through CF_HDROP. A new system file selection takes priority over previously selected server objects. Ctrl+V uploads up to 100 regular files through Transfers. When cutting files in Explorer, the original files remain on the computer.
+- To save server files to the PC, select Paste to Windows from the Files context menu. The client opens a save dialog for each file. To transfer folders, create an archive on the server first.
+- Ctrl+A selects visible items. F2 renames, Delete requests deletion confirmation, Ctrl+Shift+N creates a folder, Enter opens an object, Backspace returns to the parent folder, and Ctrl+R refreshes the list. Escape closes a dialog or clears the selection. Text commands apply inside input fields and the editor.
 
-## Очередь и Settings
+**## Queue and Settings**
 
-- В Settings → General → Interface language можно выбрать язык из доступных словарей. После сохранения текущая страница перезагружается, а новые окна консоли используют выбранный язык.
+- In Settings → General → Interface language, you can select a language from the available dictionaries. After saving, the current page reloads, and new console windows use the selected language.
+- Transfer settings are stored in `transfer-settings.json` inside Electron `userData`. Main validates the values and writes the file through a temporary file and rename. If reading a corrupted JSON file fails, default values are applied. Tokens are stored separately.
+- The Upload limit is the lower of the user-defined limit and the server's `MAX_UPLOAD_SIZE`. Unlimited disables the client-side limit. Upload and Download speeds are configured per transfer. Changes take effect when the next attempt starts. The number of slots can be changed from 1 to 10. When the limit is reduced, current tasks are allowed to finish, while new tasks wait for an available slot.
+- The download folder determines the initial path of the system dialog. When file names conflict, the available options are to request a decision, skip, automatically append a number, or replace with separate confirmation. Replacing files on the server requires an updated API.
+- Maximum retry attempts specifies the number of automatic retries after the initial attempt. During Retry delay, a task releases its slot. Transfers displays the attempt number, next retry time, and countdown. Automatic retries handle HTTP 429, 502, 503, 504, temporary session unavailability, and network failures during downloads or active Upload sessions. For temporary Drag & Drop files, retry preparation is started again using the monitor icon.
 
-- Настройки передач сохраняются в `transfer-settings.json` внутри Electron `userData`. Main проверяет значения и записывает файл через временный файл и переименование. При ошибке чтения повреждённого JSON применяются значения по умолчанию. Токены хранятся отдельно.
-- Лимит Upload равен меньшему из заданного пользователем и серверного `MAX_UPLOAD_SIZE`. Unlimited отключает клиентский предел. Скорости Upload и Download задаются на одну передачу. Изменения применяются при начале следующей попытки. Число слотов можно менять от 1 до 10. При уменьшении лимита текущие задачи завершаются, новые ждут свободного слота.
-- Папка скачивания определяет начальный путь системного диалога. При совпадении имён доступны запрос решения, пропуск, автоматическое добавление номера и замена с отдельным подтверждением. Для замены на сервере требуется обновлённый API.
-- Maximum retry attempts задаёт число автоматических повторов после первой попытки. Во время Retry delay задача освобождает слот. Transfers показывает номер попытки, время следующего повтора и обратный отсчёт. Автоматический повтор обрабатывает HTTP 429, 502, 503, 504, временную занятость сессии и сетевые сбои при скачивании или активной сессии Upload. Для временных файлов Drag & Drop повторная подготовка запускается значком монитора.
+**## Resume and Global Search**
 
-## Resume и Global Search
+- On a server with `resumableTransfers`, the client sends Upload data in 4 MiB chunks and checks the confirmed offset before resuming. Download uses Range and ETag. The client saves the prefix checksum when stopping and approximately every 4 MiB. If the application terminates unexpectedly, the client verifies the saved prefix and discards any unconfirmed trailing data.
+- Electron encrypts the incomplete transfer journal in `userData/transfer-journal` using safeStorage. Records contain paths, server address, size, offset, identifiers, attempt number, and source version. The API Token is stored separately. If safeStorage or server support is unavailable, regular streaming transfers without Resume are used.
+- After restarting, connect to the original server and open Transfers. For Interrupted entries, select Resume or Cancel. When resuming, the client verifies the source and partial copy. If the file has changed, start a new transfer after verification.
+- In Files, open Global Search. By default, the search covers the entire ROOT_DIR. You can specify a directory, part of a file name, extension, type, size range in bytes, and modification dates. Load More adds the next page. Sorting applies to loaded results. Open and the Actions menu navigate to the parent directory and use the standard Files commands.
 
-- На сервере с `resumableTransfers` клиент отправляет Upload блоками по 4 МиБ и сверяет подтверждённое смещение перед продолжением. Download использует Range и ETag. Клиент сохраняет контрольную сумму префикса при остановке и примерно каждые 4 МиБ. Если приложению пришлось завершиться аварийно, клиент проверяет сохранённый префикс и отбрасывает неподтверждённый хвост.
-- Electron шифрует журнал незавершённых передач в `userData/transfer-journal` через safeStorage. Записи содержат пути, адрес сервера, размер, смещение, идентификаторы, номер попытки и версию источника. API Token хранится отдельно. При отсутствии safeStorage или поддержки сервера действуют обычные потоковые передачи без Resume.
-- После перезапуска подключитесь к исходному серверу и откройте Transfers. У записей Interrupted выберите Resume или Cancel. При продолжении клиент проверяет источник и частичную копию. Если файл изменился, начните новую передачу после проверки.
-- В Files откройте Global Search. По умолчанию поиск охватывает весь ROOT_DIR. Можно указать каталог, фрагмент имени, расширение, тип, диапазон размера в байтах и даты изменения. Load More добавляет следующую страницу. Сортировка применяется к загруженным результатам. Open и меню Actions переходят к родительскому каталогу и используют обычные команды Files.
+**## Console**
 
-## Console
+After connecting, select Console from the sidebar. On Linux, enter the username, its password, and the console password. On Windows, enter the console password. The client uses the API Token of the current connection.
 
-После подключения выберите Console в боковом меню. В Linux введите имя пользователя, его пароль и пароль консоли. Для Windows введите пароль консоли. Клиент использует API Token текущего подключения.
+After the first successful login, the client encrypts the login credentials through Electron safeStorage and stores them in the Windows Credential Manager until the OS account is logged out. The entry is bound to the server address, platform, and current API Token. New windows and reconnections after restarting the application use this entry. If the storage is unavailable or the entry exceeds its size limit, the client remembers the login only until the application is closed. The Forget login button deletes the login credentials and closes all open consoles for this server. If the server rejects the saved password, the client displays the login form again.
 
-После первого успешного входа клиент шифрует данные входа через Electron safeStorage и сохраняет их в диспетчере учётных данных Windows до выхода из учётной записи ОС. Запись привязана к адресу сервера, платформе и текущему API Token. Новые окна и повторное подключение после перезапуска приложения используют эту запись. Если хранилище недоступно или запись превышает его лимит, клиент запоминает вход только до закрытия приложения. Кнопка Forget login удаляет данные входа и завершает открытые консоли этого сервера. Если сервер отклоняет сохранённый пароль, клиент снова показывает форму входа.
+The New window button opens an independent terminal. Up to four simultaneous sessions per server are supported. Switching between Files, Transfers, and Server Overview preserves open windows. Disconnect closes the session, while disconnecting from the server closes all windows. Ctrl+Shift+C and Ctrl+Shift+V are used for copying and pasting. Ctrl+C is passed to the terminal.
 
-Кнопка New window открывает независимый терминал. Доступно до четырёх одновременных сеансов на сервере. Переключение между Files, Transfers и Server Overview сохраняет открытые окна. Disconnect закрывает сеанс, отключение от сервера закрывает все окна. Ctrl+Shift+C и Ctrl+Shift+V предназначены для копирования и вставки. Ctrl+C передаётся терминалу.
+**## Other Pages and Limitations**
 
-## Остальные страницы и ограничения
-
-- `Connection` выполняет проверку доступности API и Bearer-авторизации.
-- `Transfers` показывает передачи текущего сеанса и восстановленные записи. В `Server Overview` доступны CPU, RAM, диск с `ROOT_DIR`, сеть, сведения об ОС, время работы системы и API. Данные обновляются каждые 15 секунд и по кнопке. Графики CPU и RAM хранят до 24 замеров в открытой вкладке.
-- На Linux сеть показывает суммарный трафик интерфейсов без loopback. На Windows отображается трафик HTTP-соединений ServerFileHub. Для показа метрик нужен обновлённый сервер.
-- HTML-страницы используют отдельные встроенные CSS и CSP; внешние CDN шрифтов и Tailwind требуют сетевого доступа.
-- Main Process разрешает переходы только между четырьмя локальными HTML-страницами и блокирует новые окна/удалённую навигацию. Проверка соединения запрашивает показатели ресурсов только на вкладке Server Overview.
+- `Connection` checks API availability and Bearer authentication.
+- `Transfers` displays transfers from the current session and restored records. `Server Overview` provides CPU, RAM, disk usage for `ROOT_DIR`, network, OS information, system uptime, and API uptime. Data is updated every 15 seconds and on button press. CPU and RAM charts retain up to 24 measurements in the open tab.
+- On Linux, the network displays total traffic across interfaces excluding loopback. On Windows, it displays traffic from ServerFileHub HTTP connections. An updated server is required to display metrics.
+- HTML pages use separate embedded CSS and CSP; external CDN fonts and Tailwind require network access.
+- The Main Process allows navigation only between four local HTML pages and blocks new windows/remote navigation. Connection checks request resource metrics only on the Server Overview tab.

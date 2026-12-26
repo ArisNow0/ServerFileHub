@@ -25,32 +25,56 @@ function target(component, requested) {
   return { manifest, pkg, version, output: path.join(releases, component, 'v' + version) };
 }
 
-function archive(folder, target, filename, options, files) {
+function archive(target, filename, pack) {
   fs.mkdirSync(target.output, { recursive: true });
   const destination = path.join(target.output, filename);
   const temporary = destination + '.tmp';
   try {
-    execFileSync('tar.exe', [...options, temporary, '-C', folder, ...files], { stdio: 'inherit' });
+    pack(temporary);
     fs.renameSync(temporary, destination);
   } finally {
     fs.rmSync(temporary, { force: true });
   }
-  console.log(`Created ${destination}`);
+  console.log(`Created ${destination} (${fs.statSync(destination).size} bytes)`);
+}
+
+function packClient(folder, destination) {
+  // A leading "./" entry from tar.exe can hide every file in Windows Explorer.
+  const command = `
+    $ErrorActionPreference = 'Stop'
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [System.IO.Compression.ZipFile]
+    $zip::CreateFromDirectory($env:SFH_BUILD_FOLDER, $env:SFH_BUILD_ZIP)
+    $archive = $zip::OpenRead($env:SFH_BUILD_ZIP)
+    try {
+      foreach ($name in 'ServerFileHub.exe', 'resources/app.asar') {
+        $entry = $archive.GetEntry($name)
+        if (!$entry) { $entry = $archive.GetEntry($name.Replace('/', '\\')) }
+        if (!$entry -or !$entry.Length) { throw "Missing or empty entry: $name" }
+      }
+      Write-Host "Verified $($archive.Entries.Count) ZIP entries."
+    } finally {
+      $archive.Dispose()
+    }
+  `;
+  execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], {
+    env: { ...process.env, SFH_BUILD_FOLDER: folder, SFH_BUILD_ZIP: destination },
+    stdio: 'inherit'
+  });
 }
 
 function buildClient(client) {
   const folder = path.join(root, 'client');
   const builder = path.join(folder, 'node_modules/electron-builder/cli.js');
-  if (!fs.existsSync(builder)) throw new Error('Run pnpm install --frozen-lockfile first.');
+  if (!fs.existsSync(builder)) throw new Error('Missing electron-builder. Run npm.cmd --prefix client install first.');
   const previous = client.pkg.version;
   if (previous !== client.version) writeJson(client.manifest, { ...client.pkg, version: client.version });
   try {
-    execFileSync('cmd.exe', ['/d', '/c', 'pnpm.cmd --filter server-file-hub-client build'], {
-      cwd: root, stdio: 'inherit'
+    execFileSync('cmd.exe', ['/d', '/c', 'npm.cmd run build'], {
+      cwd: folder, stdio: 'inherit'
     });
     const built = path.join(folder, 'dist/win-unpacked');
-    if (!fs.existsSync(path.join(built, 'ServerFileHub.exe'))) throw new Error('Missing client executable.');
-    archive(built, client, `ServerFileHub-client-${client.version}-win-x64.zip`, ['--format', 'zip', '-cf'], ['.']);
+    archive(client, `ServerFileHub-client-${client.version}-win-x64.zip`, destination => packClient(built, destination));
   } catch (error) {
     if (previous !== client.version) writeJson(client.manifest, client.pkg);
     throw error;
@@ -76,7 +100,9 @@ function buildServer(server) {
     fs.copyFileSync(path.join(root, 'docs/INSTALL.md'), path.join(stage, 'INSTALL.md'));
     writeJson(path.join(stage, 'package.json'), { ...server.pkg, version: server.version });
     writeJson(path.join(stage, 'package-lock.json'), lock);
-    archive(stage, server, `ServerFileHub-server-${server.version}.tar.gz`, ['-czf'], files);
+    archive(server, `ServerFileHub-server-${server.version}.tar.gz`, destination => {
+      execFileSync('tar.exe', ['-czf', destination, '-C', stage, ...files], { stdio: 'inherit' });
+    });
     if (server.pkg.version !== server.version) {
       writeJson(server.manifest, { ...server.pkg, version: server.version });
       writeJson(lockPath, lock);

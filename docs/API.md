@@ -1,38 +1,38 @@
-# HTTP API
+**# HTTP API**
 
-Все ответы об ошибках используют формат:
+All error responses use the following format:
 
 ```json
-{"error":"ERROR_CODE","message":"Описание ошибки"}
+{"error":"ERROR_CODE","message":"Error description"}
 ```
 
-## Публичные маршруты
+**## Public Routes**
 
-### `GET /api/health`
+**### `GET /api/health`**
 
-Не требует авторизации. Возвращает JSON с полями `status` и `version`.
+Does not require authentication. Returns JSON with the `status` and `version` fields.
 
 ```json
 {"status":"ok","version":"0.1.0"}
 ```
 
-## Защищённые маршруты
+**## Protected Routes**
 
-Передавайте секрет в заголовке:
+Pass the secret in the header:
 
 ```http
 Authorization: Bearer YOUR_TOKEN
 ```
 
-Токен нельзя передавать через URL или query-параметры.
+The token must not be passed through the URL or query parameters.
 
-### `GET /api/server/info`
+**### `GET /api/server/info`**
 
-Возвращает версию приложения и Node.js, платформу, архитектуру, время работы процесса и нормализованный `ROOT_DIR`. API-токен и содержимое `.env` не возвращаются.
+Returns the application and Node.js versions, platform, architecture, process uptime, and normalized `ROOT_DIR`. The API token and contents of `.env` are not returned.
 
-Для Server Overview используйте авторизованный запрос `GET /api/server/info?overview=1`. Поле `overview` содержит имя хоста, версию ОС, ядро, время работы системы в секундах, модель CPU, число логических ядер, загрузку в процентах, память и место на файловой системе `ROOT_DIR` в байтах. На Linux доступны средняя нагрузка за 1, 5 и 15 минут и сетевой трафик без loopback (`networkScope: host`). На Windows учитываются HTTP-соединения ServerFileHub (`networkScope: api`). Скорости `inbound` и `outbound` измеряются в байтах в секунду. Недоступные показатели пропускаются. Сбор выполняется по запросу, результат используется повторно в течение одной секунды.
+For Server Overview, use the authenticated request `GET /api/server/info?overview=1`. The `overview` field contains the hostname, OS version, kernel, system uptime in seconds, CPU model, number of logical cores, CPU usage percentage, memory, and filesystem space for `ROOT_DIR` in bytes. On Linux, the average load over 1, 5, and 15 minutes and network traffic excluding loopback are available (`networkScope: host`). On Windows, ServerFileHub HTTP connections are counted (`networkScope: api`). The `inbound` and `outbound` speeds are measured in bytes per second. Unavailable metrics are omitted. Data is collected on request, and the result is reused for one second.
 
-Пример ответа:
+Example response:
 
 ```json
 {
@@ -46,32 +46,35 @@ Authorization: Bearer YOUR_TOKEN
 }
 ```
 
-Неизвестные маршруты возвращают HTTP 404. Поддерживаемые коды ошибок: 400, 401, 403, 404, 409, 413 и 500.
+Unknown routes return HTTP 404. Supported error codes: 400, 401, 403, 404, 409, 413, and 500.
 
-### `GET /api/console` с WebSocket Upgrade
+**### `GET /api/console` with WebSocket Upgrade**
 
-При включённой консоли `GET /api/server/info` возвращает `consoleEnabled: true`. Для WebSocket необходим Bearer-токен. Поддерживаются WSS и локальное соединение через loopback. Первое сообщение содержит тип `login`, пароль консоли и размеры терминала `cols`, `rows`. Linux также требует `username` и `userPassword`. После успешного входа сервер отправляет `{"type":"ready"}`. Ввод и вывод передаются бинарными кадрами. Размер меняется сообщением `{"type":"resize","cols":120,"rows":40}`. Закрытие соединения завершает сеанс.
+When the console is enabled, `GET /api/server/info` returns `consoleEnabled: true`. A Bearer token is required for WebSocket connections. WSS and local connections through loopback are supported. The first message contains the `login` type, the console password, and the terminal dimensions `cols` and `rows`. Linux also requires `username` and `userPassword`. After successful authentication, the server sends `{"type":"ready"}`. Input and output are transmitted through binary frames. The terminal size can be changed using the message `{"type":"resize","cols":120,"rows":40}`. Closing the connection terminates the session.
 
-## Файловые маршруты
+**## File Routes**
 
-Все маршруты раздела требуют `Authorization: Bearer YOUR_TOKEN`.
+All routes in this section require `Authorization: Bearer YOUR_TOKEN`.
 
-При заданном `ROOT_DIRS` ответ `/api/server/info` включает `locations` с именами и признаками дисков. `GET /api/files/list?path=/` возвращает список доступных расположений. Дальнейшие пути начинаются с имени расположения, например `/C/Users` или `/Backup/archive.zip`. Корневые записи недоступны для удаления, перемещения и переименования. Поиск по `/` проходит все расположения, а копирование и перемещение поддерживают разные расположения источника и назначения.
-Пути указываются относительно `ROOT_DIR`: `/` обозначает корень, `/games/server.jar` — файл внутри корня.
+When `ROOT_DIRS` is configured, the `/api/server/info` response includes `locations` with names and drive indicators. `GET /api/files/list?path=/` returns a list of available locations. Subsequent paths begin with the location name, for example `/C/Users` or `/Backup/archive.zip`. Root entries cannot be deleted, moved, or renamed. Searches under `/` traverse all locations, while copy and move operations support different source and destination locations.
 
-### `GET /api/files/list`
+Paths are specified relative to `ROOT_DIR`: `/` represents the root directory, while `/games/server.jar` represents a file inside the root.
 
-Параметр запроса:
-- `path` — необязательный виртуальный путь, по умолчанию `/`.
+**### `GET /api/files/list`**
 
-Пример:
+Query parameter:
+
+- `path` — optional virtual path, defaults to `/`.
+
+Example:
 
 ```http
 GET /api/files/list?path=/games
+
 Authorization: Bearer YOUR_TOKEN
 ```
 
-Ответ содержит только непосредственных детей с сортировкой папок перед файлами и именами по алфавиту.
+The response contains only immediate children, sorted with directories before files and names in alphabetical order.
 
 ```json
 {
@@ -83,31 +86,33 @@ Authorization: Bearer YOUR_TOKEN
 }
 ```
 
-Ошибки: 403 для запрещённого или недоступного пути, 404 для отсутствующей или не-директории.
+Errors: 403 for a forbidden or inaccessible path, 404 for a missing path or a path that is not a directory.
 
-### `GET /api/files/stat`
+**### `GET /api/files/stat`**
 
-Параметр запроса `path` обязателен.
+The `path` query parameter is required.
 
 ```http
 GET /api/files/stat?path=/games/server.jar
+
 Authorization: Bearer YOUR_TOKEN
 ```
 
-Возвращает имя, тип, размер, время изменения и создания, расширение. Символические ссылки определяются через `lstat` и не раскрывают цель.
+Returns the name, type, size, modification and creation timestamps, and extension. Symbolic links are identified using `lstat` without resolving their targets.
 
-Ошибки: 400 для отсутствующего пути, 403 для запрещённого пути или ссылки, 404 для отсутствующего объекта.
+Errors: 400 for a missing path, 403 for a forbidden path or symbolic link, 404 for a missing object.
 
-### `GET /api/files/read`
+**### `GET /api/files/read`**
 
-Параметр запроса `path` обязателен. Маршрут предназначен для встроенного текстового редактора; поддерживаются UTF-8-файлы размером не более 1 МиБ.
+The `path` query parameter is required. This route is intended for the built-in text editor; UTF-8 files up to 1 MiB are supported.
 
 ```http
 GET /api/files/read?path=/notes/todo.md
+
 Authorization: Bearer YOUR_TOKEN
 ```
 
-Ответ содержит UTF-8 `content`, виртуальный `path`, `name`, размер в байтах, признак `writable` и сильную версию содержимого в `version`/`ETag`.
+The response contains UTF-8 `content`, the virtual `path`, `name`, size in bytes, the `writable` flag, and a strong content version in `version`/`ETag`.
 
 ```json
 {
@@ -120,154 +125,141 @@ Authorization: Bearer YOUR_TOKEN
 }
 ```
 
-Каталоги, специальные файлы, символические ссылки, бинарные данные, некорректный UTF-8 и файлы больше 1 МиБ отклоняются. Размер ограничен до чтения, а поток чтения прекращается, если файл увеличился во время операции.
+Directories, special files, symbolic links, binary data, invalid UTF-8, and files larger than 1 MiB are rejected. The size is limited before reading, and the read stream is terminated if the file grows during the operation.
 
-### `PUT /api/files/write`
+**### `PUT /api/files/write`**
 
-Параметр `path` обязателен. Передавайте UTF-8-текст как `text/plain` и исходную версию из предыдущего ответа в `If-Match`:
+The `path` parameter is required. Send UTF-8 text as `text/plain` and the original version from the previous response in `If-Match`:
 
 ```http
 PUT /api/files/write?path=/notes/todo.md
+
 Authorization: Bearer YOUR_TOKEN
+
 Content-Type: text/plain; charset=utf-8
+
 If-Match: "sha256:..."
 
 Updated text
 ```
 
-Размер запроса ограничен 1 МиБ. Успешный ответ содержит новую `version`/`ETag` и размер. Если содержимое изменилось после чтения, сервер отвечает `409` с кодом `FILE_CHANGED` и не заменяет файл. Замена создаётся во временном файле в той же директории и выполняется через `rename`.
+The request size is limited to 1 MiB. A successful response contains the new `version`/`ETag` and size. If the content has changed since it was read, the server responds with `409` and the `FILE_CHANGED` error code without replacing the file. Replacement is created in a temporary file in the same directory and performed using `rename`.
 
-### `GET /api/files/preview`
+**### `GET /api/files/preview`**
 
-Параметр `path` обязателен. Поддерживаются PNG, JPEG, GIF, WEBP, BMP и SVG размером не более 8 МиБ. Ответ — бинарное содержимое в пределах этого лимита с MIME-типом, выбранным по расширению; каталоги, ссылки и другие расширения отклоняются. Предпросмотр SVG используется только как изображение, а не как HTML-документ.
+The `path` parameter is required. PNG, JPEG, GIF, WEBP, BMP, and SVG files up to 8 MiB are supported. The response contains binary content within this limit, with the MIME type selected based on the extension. Directories, symbolic links, and other extensions are rejected. SVG previews are used only as images, not as HTML documents.
 
-Пути всех content-маршрутов проверяются относительно `ROOT_DIR`; символические ссылки в пути редактора/просмотчика запрещены. Эти проверки не устраняют TOCTOU-гонки с внешними процессами, которые одновременно меняют дерево файлов. Версионная проверка и блокировки записи действуют внутри одного процесса сервера; они не являются межпроцессной транзакцией и не могут полностью исключить внешнюю замену файла между проверкой и `rename`.
+Paths for all content routes are validated relative to `ROOT_DIR`; symbolic links in editor/viewer paths are prohibited. These checks do not eliminate TOCTOU races involving external processes that modify the file tree simultaneously. Version checks and write locks operate within a single server process; they are not inter-process transactions and cannot fully prevent an external file replacement between validation and `rename`.
 
-### `POST /api/files/mkdir`
+**### `POST /api/files/mkdir`**
 
-Тело запроса:
+Request body:
 
 ```json
 {"path":"/games/new-server"}
 ```
 
-Создаёт только одну новую папку. Существующий объект даёт 409, отсутствующий родитель даёт 404.
+Creates only one new directory. An existing object results in 409, while a missing parent directory results in 404.
 
-### `POST /api/files/create`
+**### `POST /api/files/create`**
 
-Тело запроса:
+Request body:
 
 ```json
 {"path":"/games/config.json"}
 ```
 
-Создаёт пустой файл в режиме exclusive. Повторное создание даёт 409.
+Creates an empty file in exclusive mode. Attempting to create it again results in 409.
 
-### `POST /api/files/rename`
+**### `POST /api/files/rename`**
 
-Тело запроса:
+Request body:
 
 ```json
 {"path":"/games/old-name","newName":"new-name"}
 ```
 
-`newName` должен быть непустым именем без `/`, `\`, `..` и `.`. Существующий объект назначения даёт 409; переименование `ROOT_DIR` запрещено с 403.
+`newName` must be a non-empty name without `/`, `\`, `..`, or `.`. An existing destination object results in 409; renaming `ROOT_DIR` is prohibited and results in 403.
 
-### `DELETE /api/files/delete`
+**### `DELETE /api/files/delete`**
 
-Тело запроса:
+Request body:
 
 ```json
 {"path":"/games/old-server","recursive":false}
 ```
 
-По умолчанию удаляются только файл или пустая папка. Для непустой папки передайте `"recursive": true`. Рекурсивное удаление обрабатывает только реальные дочерние объекты, не переходя по символическим ссылкам.
+By default, only files or empty directories are deleted. To delete a non-empty directory, pass `"recursive": true`. Recursive deletion processes only actual child objects and does not follow symbolic links.
 
-Ответ:
+Response:
 
 ```json
 {"path":"/games/old-server","deleted":true}
 ```
 
-Ошибки: 400 для некорректного тела, 403 для ROOT_DIR или ссылки вне корня, 404 для отсутствующего объекта, 409 для непустой папки или conflict-состояния.
+Errors: 400 for an invalid body, 403 for `ROOT_DIR` or a link outside the root, 404 for a missing object, 409 for a non-empty directory or a conflict state.
 
-## Transfer маршруты
+**## Transfer Routes**
 
-Все маршруты требуют Bearer-токен.
+All routes require a Bearer token.
 
-### `POST /api/files/upload`
+**### `POST /api/files/upload`**
 
-Параметр запроса `path` задаёт существующую директорию назначения, например `/games`.
+The `path` query parameter specifies an existing destination directory, for example `/games`.
 
-Тело — `multipart/form-data` с одним полем `file`:
+The body is `multipart/form-data` with a single `file` field:
 
 ```http
 POST /api/files/upload?path=/games
+
 Authorization: Bearer YOUR_TOKEN
+
 Content-Type: multipart/form-data; boundary=BOUNDARY
 ```
 
-Ответ:
+Response:
 
 ```json
 {"path":"/games/server.jar","size":102400}
 ```
 
-Файл передаётся потоком и временно сохраняется внутри `ROOT_DIR`. На Ubuntu сервер создаёт жёсткую ссылку по конечному пути и удаляет временное имя. В Windows используется `rename` с резервированием имени на время операции. Повторное имя даёт 409, превышение `MAX_UPLOAD_SIZE` даёт 413, прерванная передача — 400.
+The file is transferred as a stream and temporarily stored inside `ROOT_DIR`. On Ubuntu, the server creates a hard link at the final path and removes the temporary name. On Windows, `rename` is used with the destination name reserved during the operation. A duplicate name results in 409, exceeding `MAX_UPLOAD_SIZE` results in 413, and an interrupted transfer results in 400.
 
-### Сессии загрузки и поиск
+**### Upload Sessions and Search**
 
-Все запросы используют обычную авторизацию. Для Upload передавайте один и тот же UUID в `X-SFH-Client` на протяжении сессии.
+All requests use standard authentication. For Upload, pass the same UUID in `X-SFH-Client` throughout the session.
 
-| Метод и путь | Действие |
+| Method and Path | Action |
 | --- | --- |
-| `POST /api/files/upload/session` | Создать сессию с JSON `{"path":"/games/archive.zip","size":102400,"overwrite":false}`. |
-| `GET /api/files/upload/session/:id` | Получить `id`, `path`, `size`, подтверждённый `offset` и `chunkSize`. |
-| `PUT /api/files/upload/session/:id/chunk` | Передать ровно 4 МиБ или оставшиеся байты. Заголовки `Content-Type: application/octet-stream`, `Content-Length`, `X-Offset`, `X-Chunk-SHA256` в hex. |
-| `POST /api/files/upload/session/:id/complete` | Проверить размер и суммы всех блоков, опубликовать файл. |
-| `DELETE /api/files/upload/session/:id` | Отменить сессию и удалить временные данные. |
-| `GET /api/files/search` | Начать поиск или запросить следующую страницу через `cursor`. |
-| `DELETE /api/files/search/:id` | Закрыть поиск по идентификатору курсора. |
+| `POST /api/files/upload/session` | Create a session with JSON `{"path":"/games/archive.zip","size":102400,"overwrite":false}`. |
+| `GET /api/files/upload/session/:id` | Retrieve `id`, `path`, `size`, confirmed `offset`, and `chunkSize`. |
+| `PUT /api/files/upload/session/:id/chunk` | Transfer exactly 4 MiB or the remaining bytes. Headers: `Content-Type: application/octet-stream`, `Content-Length`, `X-Offset`, `X-Chunk-SHA256` in hex. |
+| `POST /api/files/upload/session/:id/complete` | Verify the size and checksums of all chunks, then publish the file. |
+| `DELETE /api/files/upload/session/:id` | Cancel the session and delete temporary data. |
+| `GET /api/files/search` | Start a search or request the next page using `cursor`. |
+| `DELETE /api/files/search/:id` | Close a search using the cursor identifier. |
 
-Сервер хранит частичные файлы в закрытой директории `.server-file-hub-sessions` внутри ROOT_DIR. Сессия привязана к авторизации и UUID клиента. После 24 часов без записи сессия истекает. Повторный блок, несовпадающее смещение и конфликт имени дают 409. При подтверждённой замене сервер проверяет версию файла назначения перед публикацией.
+The server stores partial files in the protected `.server-file-hub-sessions` directory inside `ROOT_DIR`. A session is bound to the authentication credentials and client UUID. A session expires after 24 hours without any write activity. A duplicate chunk, mismatched offset, or name conflict results in 409. When a replacement is confirmed, the server checks the destination file version before publishing.
 
-Поиск принимает `q`, `path` (по умолчанию `/`), `type` (`file`, `directory`, `all`), `extension`, `minSize`, `maxSize` в байтах, `after`, `before` в миллисекундах Unix, `depth` до 32 и `limit` от 1 до 100. Ответ содержит `items`, суммарное число совпадений `count`, `cursor`, `truncated` и число пропусков `skipped`. При ненулевом курсоре передайте его с тем же `X-SFH-Client`. Курсор действует 60 секунд, поиск ограничен 5000 совпадениями. После проверки 2000 объектов страница может быть пустой с действующим курсором.
+Search accepts `q`, `path` (defaults to `/`), `type` (`file`, `directory`, `all`), `extension`, `minSize`, `maxSize` in bytes, `after`, `before` in Unix milliseconds, `depth` up to 32, and `limit` from 1 to 100. The response contains `items`, the total number of matches `count`, `cursor`, `truncated`, and the number of skipped entries `skipped`. When the cursor is non-zero, pass it with the same `X-SFH-Client`. A cursor remains valid for 60 seconds, and searches are limited to 5000 matches. After checking 2000 objects, a page may be empty while the cursor remains valid.
 
-### `GET /api/files/download`
+**### `GET /api/files/download`**
 
-Параметр запроса `path` должен указывать существующий файл.
+The `path` query parameter must point to an existing file.
 
 ```http
 GET /api/files/download?path=/games/server.jar
+
 Authorization: Bearer YOUR_TOKEN
 ```
 
-Ответ передаётся Readable Stream с заголовками `Content-Type`, `Content-Length` и безопасным `Content-Disposition`. Скачивание директорий и символических ссылок запрещено. Отсутствующий файл даёт 404.
+The response is delivered as a Readable Stream with the `Content-Type`, `Content-Length`, and safe `Content-Disposition` headers. Downloading directories and symbolic links is prohibited. A missing file results in 404.
 
-Ответ включает `Accept-Ranges: bytes` и `ETag`. Для продолжения передайте `Range: bytes=1024-` и исходный ETag в `If-Match` и `If-Range`. Успешный ответ 206 содержит `Content-Range`. Изменённая версия с `If-Match` даёт 412, недопустимый диапазон даёт 416.
+The response includes `Accept-Ranges: bytes` and `ETag`. To resume a download, pass `Range: bytes=1024-` and the original ETag in `If-Match` and `If-Range`. A successful 206 response contains `Content-Range`. A modified version with `If-Match` results in 412, while an invalid range results in 416.
 
-### `POST /api/files/copy`
+**### `POST /api/files/copy`**
 
-Тело запроса:
-
-```json
-{
-  "source": "/games/server.jar",
-  "destination": "/backup/server.jar"
-}
-```
-
-Поддерживаются файлы и директории. Конечный объект не должен существовать. Копирование ROOT_DIR, символических ссылок и директории внутрь самой себя запрещено.
-
-Ответ:
-
-```json
-{"source":"/games/server.jar","destination":"/backup/server.jar"}
-```
-
-### `POST /api/files/move`
-
-Тело запроса:
+Request body:
 
 ```json
 {
@@ -276,35 +268,54 @@ Authorization: Bearer YOUR_TOKEN
 }
 ```
 
-Перемещение выполняется через rename. При `EXDEV` используется временная копия назначения внутри контролируемой директории, проверка результата и удаление оригинала только после успеха.
+Files and directories are supported. The destination object must not already exist. Copying `ROOT_DIR`, symbolic links, and a directory into itself is prohibited.
 
-Если удаление оригинала прервалось, сервер сохраняет копию в `destination` и возвращает ошибку `MOVE_SOURCE_CLEANUP_FAILED`. В `source` может остаться только часть файлов. Проверьте оба пути перед повторной операцией.
-
-Ответ:
+Response:
 
 ```json
 {"source":"/games/server.jar","destination":"/backup/server.jar"}
 ```
 
-Перезапись, ROOT_DIR и перемещение директории внутрь самой себя запрещены.
+**### `POST /api/files/move`**
 
-Ограничение upload задаётся `MAX_UPLOAD_SIZE` в байтах; значение по умолчанию — `10737418240` (10 ГиБ). Переменную можно изменить в `server/.env`; после изменения перезапустите сервер. Авторизованный запрос `GET /api/server/info` возвращает установленный лимит в поле `maxUploadSize`.
+Request body:
 
-Для подтверждённой замены существующего обычного файла клиент добавляет `overwrite=true` к запросу Upload. Сервер проверяет тип объекта и лимит размера до замены. Без параметра совпадение имён возвращает 409.
+```json
+{
+  "source": "/games/server.jar",
+  "destination": "/backup/server.jar"
+}
+```
 
-## Реализованные файловые маршруты
+The move operation is performed using `rename`. In case of `EXDEV`, a temporary destination copy is created inside a controlled directory, the result is verified, and the original is deleted only after success.
 
-| Метод | Маршрут | Назначение |
+If deleting the original is interrupted, the server preserves the copy at `destination` and returns the `MOVE_SOURCE_CLEANUP_FAILED` error. Only part of the files may remain at `source`. Check both paths before retrying the operation.
+
+Response:
+
+```json
+{"source":"/games/server.jar","destination":"/backup/server.jar"}
+```
+
+Overwriting, moving `ROOT_DIR`, and moving a directory into itself are prohibited.
+
+The upload limit is configured through `MAX_UPLOAD_SIZE` in bytes; the default value is `10737418240` (10 GiB). The variable can be changed in `server/.env`; restart the server after making changes. An authenticated `GET /api/server/info` request returns the configured limit in the `maxUploadSize` field.
+
+To confirm replacement of an existing regular file, the client adds `overwrite=true` to the Upload request. The server checks the object type and size limit before replacement. Without this parameter, duplicate names result in 409.
+
+**## Implemented File Routes**
+
+| Method | Route | Purpose |
 | --- | --- | --- |
-| GET | `/api/files/list` | Список каталога |
-| GET | `/api/files/read` | Ограниченное чтение UTF-8 текста с версией |
-| PUT | `/api/files/write` | Атомарное сохранение с проверкой версии |
-| GET | `/api/files/preview` | Ограниченное чтение изображения |
-| POST | `/api/files/mkdir` | Создание папки |
-| POST | `/api/files/create` | Создание файла |
-| POST | `/api/files/rename` | Переименование |
-| DELETE | `/api/files/delete` | Удаление |
-| GET | `/api/files/download` | Скачивание |
-| POST | `/api/files/upload` | Загрузка |
-| POST | `/api/files/copy` | Копирование |
-| POST | `/api/files/move` | Перемещение |
+| GET | `/api/files/list` | List directory contents |
+| GET | `/api/files/read` | Limited UTF-8 text reading with version |
+| PUT | `/api/files/write` | Atomic saving with version validation |
+| GET | `/api/files/preview` | Limited image reading |
+| POST | `/api/files/mkdir` | Create directory |
+| POST | `/api/files/create` | Create file |
+| POST | `/api/files/rename` | Rename |
+| DELETE | `/api/files/delete` | Delete |
+| GET | `/api/files/download` | Download |
+| POST | `/api/files/upload` | Upload |
+| POST | `/api/files/copy` | Copy |
+| POST | `/api/files/move` | Move |

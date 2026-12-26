@@ -1,69 +1,170 @@
-# ServerFileHub
+ <div align="center">
+  <img src="logo.png" alt="ServerFileHub" width="128">
 
-ServerFileHub — настольный файловый менеджер для работы из Windows с каталогами серверов Linux и Windows. Сервер использует Node.js и Express, клиент — Electron и обычные HTML, CSS и JavaScript.
+  # ServerFileHub
 
-## Возможности
+  **A desktop file manager for remote file management on Linux and Windows servers.**
 
-- Несколько каталогов и дисков, навигация по вкладкам, поиск на сервере с фильтрами и постраничной выдачей.
-- Просмотр изображений, редактор UTF-8 с подсветкой и проверкой версии при сохранении.
-- Перетаскивание файлов, буфер обмена Windows, очередь передач, ограничение скорости и возобновление после обрыва.
-- Обзор сервера с показателями CPU, RAM, диска и сети.
-- Интерактивная консоль PowerShell на Windows и SSH на Linux. Для удалённой консоли требуется HTTPS.
-- Интерфейс на английском, русском, немецком, польском, украинском и китайском. Язык выбирается в Settings → General.
+  [![GitHub release](https://img.shields.io/github/v/release/ArisNow0/ServerFileHub?include_prereleases&sort=semver)](https://github.com/ArisNow0/ServerFileHub/releases)
+  [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+  [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-1f6feb)](#requirements)
+</div>
 
-## Структура
+ServerFileHub consists of an HTTP server built with Node.js and a desktop client built with Electron. The client connects using a Bearer token and provides a file manager, transfer queue, server metrics monitoring, and an interactive terminal.
 
-- `server/` — серверный пакет и пример конфигурации.
-- `client/` — пакет настольного приложения.
-- `docs/` — описание API, установки и разработки.
-- `scripts/` — сборка релизов.
+## Features
 
-## Быстрый старт
+- Navigate through a single directory or multiple drives using tabs, search, and sorting.
+- Preview images and edit UTF-8 text files with Prism syntax highlighting and version conflict protection.
+- Upload and download files, resume transfers, retry failed operations, use Drag & Drop, and integrate with the Windows clipboard.
+- Global search with filters for file name, type, size, and modification time.
+- Monitor server CPU, memory, disk, and network usage.
+- Interactive terminal: PowerShell with ConPTY on Windows or an SSH console on Linux.
+- Interface available in English, Russian, German, Polish, Ukrainian, and Chinese.
 
-Установите Node.js 24 LTS и pnpm 11.25.0. Выполните в корне проекта.
+## Project Structure
+
+| Component | Technologies | Purpose |
+|---|---|---|
+| `server/` | Node.js 24, Express 5 | HTTP API, file operations, and terminal sessions |
+| `client/` | Electron 39, HTML, CSS, JavaScript | Desktop application for Windows |
+| `docs/` | Markdown | Installation, client, API, and development documentation |
+| `scripts/` | Node.js | ZIP and TAR.GZ release packaging |
+
+## Requirements
+
+- **Desktop client:** Windows.
+- **Server:** Linux or Windows.
+- **Development environment:** Node.js `24 LTS` and pnpm `11.25.0`.
+- The server account must have sufficient permissions to access the directories you want to manage.
+
+## Quick Start
+
+### 1. Install dependencies
 
 ```powershell
 pnpm install --frozen-lockfile
 Copy-Item server/.env.example server/.env
 ```
 
-На Linux используйте `cp server/.env.example server/.env`. В `server/.env` задайте существующий каталог данных в `ROOT_DIR`, например `D:/ServerFileHub/data` на Windows, и установите случайный `API_TOKEN`. Для нескольких папок используйте `ROOT_DIRS`. По умолчанию сервер слушает только `127.0.0.1`.
+On Linux, replace the last command with:
 
-Запустите сервер из корня проекта.
+```sh
+cp server/.env.example server/.env
+```
+
+### 2. Configure the server
+
+Set the following values in `server/.env`:
+
+```dotenv
+HOST=127.0.0.1
+PORT=3000
+ROOT_DIR=Directory
+API_TOKEN=your-long-random-token
+NODE_ENV=development
+```
+
+`ROOT_DIR` must point to an existing directory.
+
+For multiple directories or drives, use `ROOT_DIRS` instead:
+
+**Windows:**
+
+```dotenv
+ROOT_DIRS='{"C":"C:/","D":"D:/","Games":"E:/Games"}'
+```
+
+**Linux:**
+
+```dotenv
+ROOT_DIRS='{"Data":"/srv/data","Backup":"/mnt/backup","Media":"/mnt/media"}'
+```
+
+By default, `HOST=127.0.0.1` allows connections only from the same machine.
+
+To allow connections from other devices, set:
+
+```dotenv
+HOST=0.0.0.0
+```
+
+When enabling remote access, configure HTTPS or an HTTPS reverse proxy and restrict network access appropriately.
+
+See the [installation guide](docs/INSTALL.md) for the complete list of configuration options.
+
+### 3. Start the server
 
 ```powershell
 pnpm start
 ```
 
-На Windows в другом терминале запустите клиент.
+Check server availability:
+
+```powershell
+curl.exe http://127.0.0.1:3000/api/health
+```
+
+### 4. Start the client
 
 ```powershell
 pnpm dev:client
 ```
 
-Введите адрес `127.0.0.1`, порт `3000` и свой API-токен. Для подключения к другому компьютеру настройте адрес сервера и защищённое соединение. [Настройка дисков, HTTPS и консоли](docs/INSTALL.md)
+In the connection form, enter the server address, port `3000`, and the same token configured in `API_TOKEN`.
 
-## Разработка
+For a local connection, use `127.0.0.1`. For a remote server, enter its accessible IP address or hostname.
 
-- `pnpm dev` запускает сервер с автоматическим перезапуском.
+## Installing a Release
 
-## Сборка и публикация
+Prebuilt packages are published on [GitHub Releases](https://github.com/ArisNow0/ServerFileHub/releases).
 
-На Windows после `pnpm install --frozen-lockfile` запустите `build.bat`. Введите версии клиента и сервера по очереди. Enter сохраняет текущую версию компонента, `-` пропускает его. Версии также можно передать аргументами.
+- **Windows client:** Extract the entire ZIP archive and run `ServerFileHub.exe`.
+- **Server:** Extract the TAR.GZ archive into a separate directory and follow the [installation guide](docs/INSTALL.md).
+
+Do not run the extracted client from a temporary directory or directly from an archive without extracting all package files.
+
+## Development
+
+Start the server with automatic restarts when files change:
 
 ```powershell
+pnpm dev
+```
+
+Start the client:
+
+```powershell
+pnpm dev:client
+```
+
+Build a Windows release:
+
+```powershell
+# build.bat <client-version> <server-version>
 .\build.bat 1.2.0 2.0.1
 ```
 
-Батник сохраняет версии в соответствующих `package.json` и обновляет версию в серверном `package-lock.json`. Готовые архивы находятся в локальной папке `Releases`.
+The arguments specify the client and server versions, respectively. The generated archives are placed in the `Releases` directory.
 
-- `client/v1.2.0/ServerFileHub-client-1.2.0-win-x64.zip` — распакуйте целиком и запустите `ServerFileHub.exe`.
-- `server/v2.0.1/ServerFileHub-server-2.0.1.tar.gz` — исходники сервера для Linux и Windows с инструкцией `INSTALL.md`.
+Additional commands and verification procedures are described in the [development guide](docs/DEVELOPMENT.md).
 
-Загрузите архивы в [GitHub Releases](https://github.com/ArisNow0/ServerFileHub/releases) вручную. Для отдельных публикаций используйте теги `client-v1.2.0` и `server-v2.0.1`. Для общего релиза оставьте имя клиентского ZIP без изменений. Проверка в Settings → General → Check for updates учитывает опубликованные стабильные версии клиента.
+## Security
 
-## Безопасность
+- File operations are restricted to directories configured through `ROOT_DIR` or `ROOT_DIRS`.
+- The API is protected by a Bearer token, which is never transmitted in URLs.
+- Interactive terminal access requires a separate `CONSOLE_PASSWORD` with a minimum length of 12 characters.
+- The terminal executes commands with the permissions of the server's operating system account and may access resources outside the configured file directories.
+- Use HTTPS or an HTTPS reverse proxy for remote access.
+- Do not expose `.env` files, private TLS keys, or stored authentication tokens.
 
-Файловый API ограничивает пути указанными в конфигурации каталогами. Выдавайте серверу только необходимые права. Консоль даёт доступ в пределах прав учётной записи ОС, включая пути за пределами файловых каталогов. Она отключена, пока `CONSOLE_PASSWORD` пуст. Храните `.env`, токены и закрытые ключи вне репозитория. Для удалённой работы используйте HTTPS.
+## Documentation
 
-[Руководство клиента](docs/CLIENT.md) · [API](docs/API.md) · [Разработка и переводы](docs/DEVELOPMENT.md)
+- [Server installation and drive configuration](docs/INSTALL.md)
+- [Electron client features and configuration](docs/CLIENT.md)
+- [HTTP API](docs/API.md)
+- [Development environment and translations](docs/DEVELOPMENT.md)
+
+## License
+
+This project is distributed under the [MIT License](LICENSE).

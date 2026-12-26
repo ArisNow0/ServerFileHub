@@ -1,33 +1,33 @@
-# Установка
+# Installation
 
-## Сервер из архива
+## Install the server from a release archive
 
-Распакуйте `ServerFileHub-server-*.tar.gz` в отдельный каталог. Установите Node.js 24 LTS. В каталоге с `package.json` выполните команду для установки рабочих зависимостей.
+Extract `ServerFileHub-server-*.tar.gz` into a new directory and install Node.js 24 LTS. Run the following command in the directory containing `package.json` to install production dependencies.
 
 ```sh
 npm ci --omit=dev --ignore-scripts
 ```
 
-На Linux выполните `cp .env.example .env`, на Windows в PowerShell выполните `Copy-Item .env.example .env`. Укажите существующий абсолютный путь в `ROOT_DIR` и случайный непустой `API_TOKEN`. При обновлении используйте свою действующую конфигурацию. Запустите сервер командой `npm start`.
+On Linux, run `cp .env.example .env`. On Windows, run `Copy-Item .env.example .env` in PowerShell. Set `ROOT_DIR` to the absolute path of an existing directory and generate a random, non-empty `API_TOKEN`. When upgrading, reuse your existing configuration. Start the server with `npm start`.
 
-## Ubuntu Server из репозитория
+## Run the server from source on Ubuntu
 
-Для разработки сервера потребуется Node.js 24 LTS и pnpm 11.25.0. После получения исходников выполните из корня проекта:
+For server development, install Node.js 24 LTS and pnpm 11.25.0. Run these commands from the repository root.
 
 ```sh
 pnpm install --frozen-lockfile
 cp server/.env.example server/.env
 ```
 
-Укажите в `server/.env` порт, путь к каталогу данных и `API_TOKEN`. Из корня репозитория выполните `pnpm start`.
+Set the port, data directory and `API_TOKEN` in `server/.env`. Run `pnpm start` from the repository root.
 
 ## Windows
 
-Клиент запускается из корня проекта командой `pnpm dev:client`. Установка зависимостей должна выполнять Electron `postinstall`; не используйте `--ignore-scripts`, иначе бинарник Electron не будет загружен. Для разработки используйте версии инструментов из [DEVELOPMENT.md](DEVELOPMENT.md).
+To run the client from source, use `pnpm dev:client` from the repository root. Electron downloads its binary during `postinstall`, so install dependencies with scripts enabled. See [DEVELOPMENT.md](DEVELOPMENT.md) for the required versions.
 
-## Несколько дисков и папок
+## Multiple drives and directories
 
-В `.env` сервера задайте `ROOT_DIRS` как JSON-объект с именами вкладок и абсолютными путями. После изменения перезапустите сервер и переподключите клиент. При заданном `ROOT_DIRS` он имеет приоритет над `ROOT_DIR`. Без него действует обычный одиночный корень.
+In the server's `.env` file, set `ROOT_DIRS` to a JSON object that maps tab names to absolute paths. Restart the server and reconnect the client after making changes. When set, `ROOT_DIRS` takes precedence over `ROOT_DIR`. Otherwise, the server exposes a single root directory.
 
 Windows
 
@@ -41,24 +41,24 @@ Linux
 ROOT_DIRS='{"Data":"/srv/data","Backup":"/mnt/backup","Media":"/mnt/media"}'
 ```
 
-Можно указать до 32 существующих каталогов. Используйте уникальные названия без слешей и двоеточий. Для Windows используйте прямые слеши. При подключении целого диска доступ распространяется на все его каталоги в пределах прав учётной записи сервера. Файл конфигурации и закрытый ключ TLS скрыты от файлового API. В Server Overview показывается заполнение файловой системы первой записи. Windows PowerShell начинает работу в первой указанной папке.
+You can configure up to 32 existing directories. Use unique names without slashes or colons. Use forward slashes in Windows paths. Exposing an entire drive grants access to every directory the server account can access on that drive. The file API hides the configuration file and private TLS key. Server Overview shows disk usage for the first location. Windows PowerShell starts in the first directory.
 
-## Консоль сервера
+## Server console
 
-Оставьте `CONSOLE_PASSWORD` пустым, чтобы отключить консоль. Для включения задайте в `server/.env` отдельный пароль длиной от 12 до 1024 символов и перезапустите сервер. Пароль должен отличаться от `API_TOKEN`. Храните файл настроек и закрытый ключ TLS за пределами `ROOT_DIR`.
+Leave `CONSOLE_PASSWORD` empty to disable the console. To enable it, set a separate password of 12 to 1024 characters in the server's `.env` file and restart the server. Use a password different from `API_TOKEN`. Store the configuration and private TLS key outside `ROOT_DIR`.
 
-Для подключения с другого компьютера используйте HTTPS с доверенным сертификатом. Прямой запуск сервера с HTTPS требует двух переменных в `.env`.
+For remote access, use HTTPS with a trusted certificate. To serve HTTPS directly, set both of the following variables in `.env`.
 
-`TLS_CERT_FILE` указывает на PEM-файл сертификата сервера с цепочкой промежуточных сертификатов. `TLS_KEY_FILE` указывает на соответствующий закрытый ключ. Сертификат подтверждает адрес сервера, а ключ позволяет установить защищённое соединение. Указывайте пути к файлам на сервере. Закрытый ключ должен быть доступен лишь учётной записи службы и администраторам. Клиенту нужен только адрес `https://` с именем, указанным в сертификате.
+Set `TLS_CERT_FILE` to the PEM file containing the server certificate and intermediate certificate chain. Set `TLS_KEY_FILE` to the matching private key. The certificate identifies the server and the key enables a secure connection. Both paths refer to files on the server. Restrict access to the private key to the service account and administrators. In the client, use an `https://` address with the hostname listed on the certificate.
 
 ```dotenv
 TLS_CERT_FILE=/path/to/fullchain.pem
 TLS_KEY_FILE=/path/to/privkey.pem
 ```
 
-В Windows укажите абсолютные пути с прямыми слешами, например `D:/certs/fullchain.pem`. При использовании обратного прокси направляйте HTTPS и WebSocket Upgrade на сервер, привязанный к `127.0.0.1`. На одном компьютере доступен HTTP через `http://127.0.0.1:3000`.
+On Windows, use absolute paths with forward slashes, such as `D:/certs/fullchain.pem`. If you use a reverse proxy, forward HTTPS requests and WebSocket upgrades to the server bound to `127.0.0.1`. For local connections on the same computer, use `http://127.0.0.1:3000`.
 
-- **Linux** требует локальный OpenSSH на `127.0.0.1:22` с разрешённой парольной аутентификацией для нужного пользователя и доступным публичным ключом `/etc/ssh/ssh_host_ed25519_key.pub`. Сервер сверяет ключ и открывает интерактивный сеанс пользователя. Вход под root отключён.
-- **Windows** использует Windows PowerShell и ConPTY. Терминал запускается в `ROOT_DIR` с правами учётной записи, от которой запущен ServerFileHub. Запускайте службу от отдельного пользователя с минимально необходимыми правами.
+- **Linux** requires a local OpenSSH server at `127.0.0.1:22` with password authentication enabled for the user and a readable public key at `/etc/ssh/ssh_host_ed25519_key.pub`. ServerFileHub verifies the key and opens an interactive session for the user. Root login is disabled.
+- **Windows** uses Windows PowerShell and ConPTY. The terminal starts in `ROOT_DIR` with the permissions of the account running ServerFileHub. Run the service under a dedicated account with only the permissions it needs.
 
-Консоль даёт доступ ко всем ресурсам, доступным учётной записи ОС. Ограничение файлового API по `ROOT_DIR` к терминалу не применяется.
+The console can access every resource available to the operating system account, including paths outside `ROOT_DIR`. The file API's directory restrictions apply only to file operations.
