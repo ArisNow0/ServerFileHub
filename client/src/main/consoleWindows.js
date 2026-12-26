@@ -22,7 +22,8 @@ function createConsoleWindows(ipcMain, getConnection, getLanguage) {
     if (!info?.consoleEnabled || !['win32', 'linux'].includes(info.platform)) throw Object.assign(new Error(), {
       clientMessage: 'Set CONSOLE_PASSWORD on the server and restart it to enable Console.'
     });
-    if (url.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
+    if (url.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+        && !info.consoleRemoteHttpEnabled) {
       throw Object.assign(new Error(), { clientMessage: 'Connect over HTTPS to open a remote console.' });
     }
     if (windows.size >= 4) throw Object.assign(new Error(), { clientMessage: 'Close a console window first.' });

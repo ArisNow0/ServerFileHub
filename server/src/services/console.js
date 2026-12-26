@@ -92,7 +92,8 @@ function attachConsole(server, config, open = openTerminal) {
   server.on('upgrade', (req, socket, head) => {
     const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(socket.remoteAddress);
     const token = /^Bearer ([^\s]+)$/.exec(req.headers.authorization || '')?.[1];
-    if (req.url !== '/api/console' || req.headers.origin || (!socket.encrypted && !local)
+    if (req.url !== '/api/console' || req.headers.origin
+        || (!socket.encrypted && !local && config.host !== '0.0.0.0')
         || !tokenMatches(token, config.apiToken) || !config.consolePassword) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
       return;

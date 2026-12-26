@@ -50,7 +50,7 @@ Unknown routes return HTTP 404. Supported error codes: 400, 401, 403, 404, 409, 
 
 **### `GET /api/console` with WebSocket Upgrade**
 
-When the console is enabled, `GET /api/server/info` returns `consoleEnabled: true`. A Bearer token is required for WebSocket connections. WSS and local connections through loopback are supported. The first message contains the `login` type, the console password, and the terminal dimensions `cols` and `rows`. Linux also requires `username` and `userPassword`. After successful authentication, the server sends `{"type":"ready"}`. Input and output are transmitted through binary frames. The terminal size can be changed using the message `{"type":"resize","cols":120,"rows":40}`. Closing the connection terminates the session.
+When the console is enabled, `GET /api/server/info` returns `consoleEnabled: true`. A Bearer token is required for WebSocket connections. WSS and local connections through loopback are supported. When the server is configured with `HOST=0.0.0.0`, remote WS connections over HTTP are also allowed and the response includes `consoleRemoteHttpEnabled: true`. The first message contains the `login` type, the console password, and the terminal dimensions `cols` and `rows`. Linux also requires `username` and `userPassword`. After successful authentication, the server sends `{"type":"ready"}`. Input and output are transmitted through binary frames. The terminal size can be changed using the message `{"type":"resize","cols":120,"rows":40}`. Closing the connection terminates the session.
 
 **## File Routes**
 

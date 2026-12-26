@@ -201,6 +201,7 @@ function validateServerInfoResponse(body) {
   }
   if (body.resumableTransfers === true) info.resumableTransfers = true;
   if (body.consoleEnabled === true) info.consoleEnabled = true;
+  if (body.consoleRemoteHttpEnabled === true) info.consoleRemoteHttpEnabled = true;
   if (body.locations !== undefined) {
     if (!Array.isArray(body.locations) || !body.locations.length || body.locations.length > 32) {
       throw connectionError('api', 'Invalid server locations.');

@@ -1,41 +1,122 @@
 # Installation
 
+This guide covers two ways to install and run the server:
+
+- **From a release archive:** install the packaged server on a machine that will host it.
+- **From source:** run the server directly from the repository. You can use npm without installing pnpm.
+
+The server requires Node.js 24 LTS on Linux or Windows. npm is installed alongside Node.js.
+
 ## Install the server from a release archive
 
-Extract `ServerFileHub-server-*.tar.gz` into a new directory and install Node.js 24 LTS. Run the following command in the directory containing `package.json` to install production dependencies.
+1. Extract `ServerFileHub-server-*.tar.gz` into a new directory.
+2. Install Node.js 24 LTS if it is not already installed.
+3. Open a terminal in the extracted server directory, where `package.json` is located.
+4. Install production dependencies:
 
-```sh
-npm ci --omit=dev --ignore-scripts
+   ```sh
+   npm ci --omit=dev --ignore-scripts
+   ```
+
+   This command expects the release archive to include `package-lock.json` alongside `package.json`. If the archive does not contain a lockfile, use `npm install --omit=dev --ignore-scripts` instead.
+
+5. Create the environment file. On Linux:
+
+   ```sh
+   cp .env.example .env
+   ```
+
+   On Windows PowerShell:
+
+   ```powershell
+   Copy-Item .env.example .env
+   ```
+
+6. Set `ROOT_DIR` to the absolute path of an existing directory and generate a random, non-empty `API_TOKEN` in `.env`.
+7. Start the server:
+
+   ```sh
+   npm start
+   ```
+
+When upgrading, preserve your existing `.env` file and other server configuration. Do not overwrite it with the example file.
+
+## Run the server from source
+
+### Install dependencies with npm (no pnpm required)
+
+Install Node.js 24 LTS, then run the following commands from the repository root.
+
+**Windows PowerShell:**
+
+```powershell
+npm --prefix server install
+Copy-Item server/.env.example server/.env
 ```
 
-On Linux, run `cp .env.example .env`. On Windows, run `Copy-Item .env.example .env` in PowerShell. Set `ROOT_DIR` to the absolute path of an existing directory and generate a random, non-empty `API_TOKEN`. When upgrading, reuse your existing configuration. Start the server with `npm start`.
-
-## Run the server from source on Ubuntu
-
-For server development, install Node.js 24 LTS and pnpm 11.25.0. Run these commands from the repository root.
+**Linux:**
 
 ```sh
-pnpm install --frozen-lockfile
+npm --prefix server install
 cp server/.env.example server/.env
 ```
 
-Set the port, data directory and `API_TOKEN` in `server/.env`. Run `pnpm start` from the repository root.
+The `--prefix server` option tells npm to use `server/package.json`. It installs the server's dependencies into `server/node_modules`; running `npm install` in the repository root is not a substitute.
 
-## Windows
+Set `ROOT_DIR` to an absolute path of an existing directory, generate a random non-empty `API_TOKEN`, and configure `HOST`, `PORT`, and `NODE_ENV` in `server/.env`.
 
-To run the client from source, use `pnpm dev:client` from the repository root. Electron downloads its binary during `postinstall`, so install dependencies with scripts enabled. See [DEVELOPMENT.md](DEVELOPMENT.md) for the required versions.
+Start the server from the repository root:
+
+```sh
+npm --prefix server start
+```
+
+For development with automatic restarts when server files change:
+
+```sh
+npm --prefix server run dev
+```
+
+You can also enter the server directory and use its scripts directly:
+
+```sh
+cd server
+npm install
+npm start
+```
+
+Run `npm run dev` instead of `npm start` when you want automatic restarts.
+
+### Install the complete development workspace with pnpm (optional)
+
+The repository's complete development workspace uses pnpm 11.25.0. To install dependencies for the workspace, including the Electron client, run this from the repository root:
+
+```sh
+pnpm install --frozen-lockfile
+```
+
+The npm instructions above are an alternative for the server package only. They do not install the Electron client's dependencies.
+
+## Windows PowerShell note
+
+If PowerShell blocks `npm` because it tries to run the `npm.ps1` script, use `npm.cmd` instead. For example:
+
+```powershell
+npm.cmd --prefix server install
+npm.cmd --prefix server start
+```
 
 ## Multiple drives and directories
 
 In the server's `.env` file, set `ROOT_DIRS` to a JSON object that maps tab names to absolute paths. Restart the server and reconnect the client after making changes. When set, `ROOT_DIRS` takes precedence over `ROOT_DIR`. Otherwise, the server exposes a single root directory.
 
-Windows
+**Windows:**
 
 ```dotenv
 ROOT_DIRS='{"C":"C:/","D":"D:/","Games":"E:/Games"}'
 ```
 
-Linux
+**Linux:**
 
 ```dotenv
 ROOT_DIRS='{"Data":"/srv/data","Backup":"/mnt/backup","Media":"/mnt/media"}'
@@ -43,20 +124,29 @@ ROOT_DIRS='{"Data":"/srv/data","Backup":"/mnt/backup","Media":"/mnt/media"}'
 
 You can configure up to 32 existing directories. Use unique names without slashes or colons. Use forward slashes in Windows paths. Exposing an entire drive grants access to every directory the server account can access on that drive. The file API hides the configuration file and private TLS key. Server Overview shows disk usage for the first location. Windows PowerShell starts in the first directory.
 
-## Server console
+## Network access and HTTPS
 
-Leave `CONSOLE_PASSWORD` empty to disable the console. To enable it, set a separate password of 12 to 1024 characters in the server's `.env` file and restart the server. Use a password different from `API_TOKEN`. Store the configuration and private TLS key outside `ROOT_DIR`.
+For local connections from the same machine, set `HOST=127.0.0.1` and connect to `http://127.0.0.1:3000` (or the port configured in `.env`). This binding does not accept connections from other devices.
 
-For remote access, use HTTPS with a trusted certificate. To serve HTTPS directly, set both of the following variables in `.env`.
+To allow connections from other devices, set `HOST=0.0.0.0` or bind to the appropriate server interface. Restrict access with the host firewall and use HTTPS with a trusted certificate. Do not expose the server's plain HTTP port directly to an untrusted network.
 
-Set `TLS_CERT_FILE` to the PEM file containing the server certificate and intermediate certificate chain. Set `TLS_KEY_FILE` to the matching private key. The certificate identifies the server and the key enables a secure connection. Both paths refer to files on the server. Restrict access to the private key to the service account and administrators. In the client, use an `https://` address with the hostname listed on the certificate.
+To serve HTTPS directly, set both of the following variables in `.env`:
+
+- `TLS_CERT_FILE`: the PEM file containing the server certificate and intermediate certificate chain.
+- `TLS_KEY_FILE`: the matching private key.
+
+Both paths refer to files on the server. Restrict access to the private key to the service account and administrators. In the client, use an `https://` address with the hostname listed on the certificate.
 
 ```dotenv
 TLS_CERT_FILE=/path/to/fullchain.pem
 TLS_KEY_FILE=/path/to/privkey.pem
 ```
 
-On Windows, use absolute paths with forward slashes, such as `D:/certs/fullchain.pem`. If you use a reverse proxy, forward HTTPS requests and WebSocket upgrades to the server bound to `127.0.0.1`. For local connections on the same computer, use `http://127.0.0.1:3000`.
+On Windows, use absolute paths with forward slashes, such as `D:/certs/fullchain.pem`. If you use a reverse proxy, forward HTTPS requests and WebSocket upgrades to the server bound to `127.0.0.1`.
+
+## Server console
+
+Leave `CONSOLE_PASSWORD` empty to disable the console. To enable it, set a separate password of 12 to 1024 characters in the server's `.env` file and restart the server. Use a password different from `API_TOKEN`. Store the configuration and private TLS key outside `ROOT_DIR`.
 
 - **Linux** requires a local OpenSSH server at `127.0.0.1:22` with password authentication enabled for the user and a readable public key at `/etc/ssh/ssh_host_ed25519_key.pub`. ServerFileHub verifies the key and opens an interactive session for the user. Root login is disabled.
 - **Windows** uses Windows PowerShell and ConPTY. The terminal starts in `ROOT_DIR` with the permissions of the account running ServerFileHub. Run the service under a dedicated account with only the permissions it needs.

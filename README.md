@@ -34,28 +34,47 @@ ServerFileHub consists of an HTTP server built with Node.js and a desktop client
 ## Requirements
 
 - **Desktop client:** Windows.
-- **Server:** Linux or Windows.
-- **Development environment:** Node.js `24 LTS` and pnpm `11.25.0`.
+- **Server:** Node.js `24 LTS` on Linux or Windows.
+- **Server dependencies:** npm (included with Node.js). pnpm `11.25.0` is used for the complete development workspace.
 - The server account must have sufficient permissions to access the directories you want to manage.
 
 ## Quick Start
 
-### 1. Install dependencies
+The server can be installed and started independently using npm. You do not need pnpm to run the server.
+
+### 1. Install server dependencies
+
+Open a terminal in the `server/` directory:
 
 ```powershell
-pnpm install --frozen-lockfile
-Copy-Item server/.env.example server/.env
+cd server
+npm.cmd install
 ```
 
-On Linux, replace the last command with:
+On Linux:
 
 ```sh
-cp server/.env.example server/.env
+cd server
+npm install
 ```
 
 ### 2. Configure the server
 
-Set the following values in `server/.env`:
+While inside the `server/` directory, create the environment file.
+
+**Windows PowerShell:**
+
+```powershell
+Copy-Item .env.example .env
+```
+
+**Linux:**
+
+```sh
+cp .env.example .env
+```
+
+Edit `server/.env` and set the following values:
 
 ```dotenv
 HOST=127.0.0.1
@@ -65,7 +84,7 @@ API_TOKEN=your-long-random-token
 NODE_ENV=development
 ```
 
-`ROOT_DIR` must point to an existing directory.
+`ROOT_DIR` must point to an existing directory. Use an absolute path on the machine running the server.
 
 For multiple directories or drives, use `ROOT_DIRS` instead:
 
@@ -91,15 +110,25 @@ HOST=0.0.0.0
 
 When enabling remote access, configure HTTPS or an HTTPS reverse proxy and restrict network access appropriately.
 
-See the [installation guide](docs/INSTALL.md) for the complete list of configuration options.
+See the [installation guide](docs/INSTALL.md) for TLS configuration and the complete list of server options.
 
 ### 3. Start the server
 
+Run this command from the `server/` directory:
+
+**Windows PowerShell:**
+
 ```powershell
-pnpm start
+npm.cmd start
 ```
 
-Check server availability:
+**Linux:**
+
+```sh
+npm start
+```
+
+Check server availability from the machine hosting the server:
 
 ```powershell
 curl.exe http://127.0.0.1:3000/api/health
@@ -107,30 +136,9 @@ curl.exe http://127.0.0.1:3000/api/health
 
 ### 4. Start the client
 
-```powershell
-pnpm dev:client
-```
+The Electron client is a separate package.
 
-In the connection form, enter the server address, port `3000`, and the same token configured in `API_TOKEN`.
-
-For a local connection, use `127.0.0.1`. For a remote server, enter its accessible IP address or hostname.
-
-## Installing a Release
-
-Prebuilt packages are published on [GitHub Releases](https://github.com/ArisNow0/ServerFileHub/releases).
-
-- **Windows client:** Extract the entire ZIP archive and run `ServerFileHub.exe`.
-- **Server:** Extract the TAR.GZ archive into a separate directory and follow the [installation guide](docs/INSTALL.md).
-
-Do not run the extracted client from a temporary directory or directly from an archive without extracting all package files.
-
-## Development
-
-Start the server with automatic restarts when files change:
-
-```powershell
-pnpm dev
-```
+To install the complete development workspace, follow [DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 Start the client:
 
@@ -138,7 +146,75 @@ Start the client:
 pnpm dev:client
 ```
 
-Build a Windows release:
+In the connection form, enter the server address, port `3000`, and the same token configured in `API_TOKEN`.
+
+For a local connection, use `127.0.0.1`. For a remote server, enter its accessible IP address or hostname and use HTTPS when connecting over an untrusted network.
+
+## Windows PowerShell: npm Execution Policy Error
+
+If you encounter an error similar to:
+
+```text
+npm.ps1 cannot be loaded because running scripts is disabled on this system.
+```
+
+This is a PowerShell execution policy restriction, not a ServerFileHub or npm installation error.
+
+Use `npm.cmd` instead of `npm` in PowerShell:
+
+```powershell
+npm.cmd install
+npm.cmd start
+```
+
+For development:
+
+```powershell
+npm.cmd run dev
+```
+
+This workaround does not require changing your PowerShell execution policy.
+
+## Installing a Release
+
+Prebuilt packages are published on [GitHub Releases](https://github.com/ArisNow0/ServerFileHub/releases).
+
+- **Windows client:** Extract the entire ZIP archive and run `ServerFileHub.exe`.
+- **Server:** Extract the TAR.GZ archive into a separate directory, open a terminal in the extracted server directory, and follow the [installation guide](docs/INSTALL.md).
+
+Do not run the extracted client from a temporary directory or directly from an archive without extracting all package files.
+
+## Development
+
+For the complete development workspace, install dependencies with pnpm from the project root:
+
+```powershell
+pnpm install --frozen-lockfile
+```
+
+Start the server with automatic restarts when files change.
+
+From the `server/` directory:
+
+```powershell
+npm.cmd install
+npm.cmd run dev
+```
+
+On Linux:
+
+```sh
+npm install
+npm run dev
+```
+
+Start the client from the project root after installing the complete workspace:
+
+```powershell
+pnpm dev:client
+```
+
+Build a Windows release from the project root:
 
 ```powershell
 # build.bat <client-version> <server-version>

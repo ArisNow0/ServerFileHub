@@ -37,6 +37,7 @@ function createApp(config = null) {
       maxUploadSize: resolvedConfig.maxUploadSize,
       resumableTransfers: true,
       consoleEnabled: Boolean(resolvedConfig.consolePassword) && ['linux', 'win32'].includes(process.platform),
+      consoleRemoteHttpEnabled: resolvedConfig.host === '0.0.0.0',
       uptime: process.uptime(),
       uptimeSeconds: process.uptime(),
       rootDir: resolvedConfig.rootDir,
