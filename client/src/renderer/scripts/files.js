@@ -38,6 +38,8 @@
   const cancelDrag = document.getElementById('cancel-drag');
   const browserHelp = document.getElementById('browser-help');
   const dropUploads = new Set();
+  let clipboard = { action: null, sourcePaths: [] };
+  let cutPaths = new Set();
   const exportHandles = new Map();
   const exportIndicators = new Map();
   const nativeTransfers = new Map();
@@ -64,6 +66,7 @@
 
   function setItemSelectionAppearance(element, item, grid) {
     const selected = state.selection.has(item.name);
+    element.dataset.cut = String(cutPaths.has(itemPath(item)));
     element.setAttribute('aria-selected', String(selected));
     if (grid) {
       element.className = selected
@@ -77,6 +80,10 @@
   }
 
   function createFileElement(item, grid) {
+    const location = atLocations() && window.serverFileHubUI.getState().serverInfo.locations
+      .find(entry => entry.name === item.name);
+    const icon = location?.disk ? 'hard_drive' : model.iconFor(item);
+    const label = location ? locationLabel(location) : item.name;
     const element = document.createElement(grid ? 'div' : 'tr');
     element.dataset.name = item.name;
     element.dataset.action = 'select-file';
@@ -97,12 +104,12 @@
 
     const iconColor = item.type === 'directory' ? 'text-accent' : 'text-dark-on-surface-variant';
     if (grid) {
-      element.append(createIcon(model.iconFor(item), iconColor, 'text-[36px]'));
+      element.append(createIcon(icon, iconColor, 'text-[36px]'));
 
       const name = document.createElement('span');
       name.dataset.designTextToken = 'body-md';
       name.className = 'font-body text-body-md text-dark-on-surface break-all';
-      name.textContent = item.name;
+      name.textContent = label;
       element.append(name);
 
       const size = document.createElement('span');
@@ -118,11 +125,11 @@
     nameCell.className = 'py-gutter-sm px-gutter-lg';
     const nameContent = document.createElement('div');
     nameContent.className = 'flex items-center gap-gutter-md';
-    nameContent.append(createIcon(model.iconFor(item), iconColor, 'text-[18px]'));
+    nameContent.append(createIcon(icon, iconColor, 'text-[18px]'));
     const name = document.createElement('span');
     name.dataset.designTextToken = 'body-md';
     name.className = 'font-body text-body-md text-dark-on-surface';
-    name.textContent = item.name;
+    name.textContent = label;
     nameContent.append(name);
     if (exportHandle) nameContent.append(exportHandle);
     nameCell.append(nameContent);
@@ -151,7 +158,7 @@
     const type = document.createElement('span');
     type.dataset.designTextToken = 'body-sm';
     type.className = 'font-body text-body-sm text-dark-on-surface-variant';
-    type.textContent = model.typeLabel(item);
+    type.textContent = location?.disk ? 'Disk' : model.typeLabel(item);
     typeCell.append(type);
     element.append(typeCell);
     return element;
@@ -162,7 +169,9 @@
     button.type = 'button';
     button.dataset.action = 'navigate-path';
     button.dataset.path = parentPath();
-    button.dataset.dropDirectory = button.dataset.path;
+    if (button.dataset.path !== '/' || !window.serverFileHubUI.getState().serverInfo?.locations) {
+      button.dataset.dropDirectory = button.dataset.path;
+    }
     button.dataset.parentEntry = 'true';
     button.className = grid ? 'parent-entry parent-grid' : 'parent-entry';
     button.title = 'Open parent folder';
@@ -175,6 +184,40 @@
     cell.append(button);
     row.append(cell);
     return row;
+  }
+
+  function atLocations() {
+    return state.currentPath === '/' && Boolean(window.serverFileHubUI.getState().serverInfo?.locations);
+  }
+
+  function locationLabel(location) {
+    const windows = window.serverFileHubUI.getState().serverInfo?.platform === 'win32';
+    return location.disk && windows && /^[A-Za-z]$/.test(location.name) ? location.name + ':' : location.name;
+  }
+
+  function renderLocations() {
+    const tabs = document.getElementById('location-tabs');
+    const { serverInfo, locationPaths, rememberDirectory } = window.serverFileHubUI.getState();
+    tabs.hidden = !serverInfo?.locations;
+    if (tabs.hidden) return;
+    tabs.replaceChildren();
+    const active = state.currentPath.split('/')[1];
+    for (const item of [{ name: '' }, ...serverInfo.locations]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.action = 'navigate-path';
+      const root = '/' + item.name;
+      button.dataset.path = rememberDirectory && locationPaths?.[item.name] || root;
+      button.title = button.dataset.path;
+      if (item.name) button.dataset.dropDirectory = button.dataset.path;
+      if (item.name === active) button.setAttribute('aria-current', 'location');
+      button.append(createIcon(item.disk ? 'hard_drive' : item.name ? 'folder' : 'storage', 'text-accent', 'text-[16px]'));
+      button.append(item.name ? locationLabel(item) : 'Locations');
+      tabs.append(button);
+    }
+    for (const button of document.querySelectorAll('[data-action="new-folder"],[data-action="new-file"],[data-action="upload"]')) {
+      button.disabled = atLocations();
+    }
   }
 
   function renderBreadcrumbs() {
@@ -197,18 +240,18 @@
         label.dataset.designTextToken = 'title-md';
         label.className = 'font-title text-title-md text-dark-on-surface';
         label.textContent = part.name;
-        if (index === 0 && serverInfo?.rootDir) label.title = serverInfo.rootDir;
+        if (index === 0 && !serverInfo?.locations && serverInfo?.rootDir) label.title = serverInfo.rootDir;
         breadcrumb.append(label);
       } else {
         const button = document.createElement('button');
         button.type = 'button';
         button.dataset.action = 'navigate-path';
         button.dataset.path = part.path;
-        button.dataset.dropDirectory = part.path;
+        if (index > 0 || !serverInfo?.locations) button.dataset.dropDirectory = part.path;
         button.dataset.designTextToken = 'body-md';
         button.className = 'font-body text-body-md text-dark-on-surface-variant hover:text-dark-on-surface';
         button.textContent = part.name;
-        if (index === 0 && serverInfo?.rootDir) button.title = serverInfo.rootDir;
+        if (index === 0 && !serverInfo?.locations && serverInfo?.rootDir) button.title = serverInfo.rootDir;
         breadcrumb.append(button);
       }
     });
@@ -242,7 +285,8 @@
 
   function render() {
     exportHandles.clear();
-    browser.dataset.dropDirectory = state.currentPath;
+    if (atLocations()) delete browser.dataset.dropDirectory;
+    else browser.dataset.dropDirectory = state.currentPath;
     const filtered = visibleItems();
     const tbody = document.getElementById('file-table-body');
     const grid = document.getElementById('grid-view');
@@ -252,6 +296,7 @@
     (list ? grid : tbody).replaceChildren();
     target.replaceChildren();
     if (state.currentPath !== '/') target.append(createParentEntry(!list));
+    renderLocations();
     renderBreadcrumbs();
     updateSortHeaders();
     renderStatus(filtered);
@@ -314,6 +359,10 @@
 
         const nextPath = model.normalizePath(result.path);
         if (state.currentPath !== nextPath) {
+          if (window.serverFileHubUI.getState().serverInfo?.locations) {
+            state.query = '';
+            document.getElementById('file-search').value = '';
+          }
           state.selection.clear();
           state.anchorName = null;
         } else {
@@ -362,13 +411,18 @@
   function openContextMenu(event, element) {
     const menu = document.getElementById('context-menu');
     menu.style.left = `${Math.max(0, Math.min(event.clientX, window.innerWidth - 210))}px`;
-    menu.style.top = `${Math.max(0, Math.min(event.clientY, window.innerHeight - 250))}px`;
     menu.hidden = false;
-    if (!state.selection.has(element.dataset.name)) {
+    menu.style.top = `${Math.max(0, Math.min(event.clientY, window.innerHeight - menu.offsetHeight - 8))}px`;
+    if (!element) {
+      state.selection.clear();
+      state.anchorName = null;
+      updateSelectionView();
+    } else if (!state.selection.has(element.dataset.name)) {
       state.selection = new Set([element.dataset.name]);
       state.anchorName = element.dataset.name;
       updateSelectionView();
     }
+    void refreshClipboard();
   }
 
   function selectFromElement(element, event) {
@@ -669,10 +723,7 @@
     try {
       const result = await window.serverFileHub.startDownloads([filePath]);
       if (result.cancelled) return;
-      window.serverFileHubUI.notify(
-        result.transferIds.length ? `${name} added to Transfers.` : 'No download was started.',
-        'success'
-      );
+      await reportTransfers(result, `${name} added to Transfers.`);
     } catch (error) {
       window.serverFileHubUI.notify(error.message || 'Could not download the file.', 'error');
     }
@@ -788,7 +839,7 @@
       return;
     }
     if (command === 'Copy' || command === 'Move') {
-      if (await closePreview()) openOperationModal(command.toLowerCase(), item);
+      if (await closePreview()) await handleContextCommand(command);
       return;
     }
     if (command === 'Delete') {
@@ -831,6 +882,9 @@
       Download: items.length > 0 && items.every((item) => item.type === 'file'),
       Rename: single && supported,
       Copy: supported,
+      Cut: supported,
+      Paste: Boolean(clipboard.action),
+      'Paste to Windows': clipboard.sourcePaths.length > 0,
       Move: supported,
       Delete: supported
     };
@@ -862,7 +916,7 @@
   }
 
   function openOperationModal(type, item = null) {
-    if (state.operationPending) return;
+    if (state.operationPending || atLocations()) return;
     const title = {
       'create-directory': 'New Folder',
       'create-file': 'New File',
@@ -900,7 +954,8 @@
     closeContextMenu();
     (needsName ? nameInput : destinationInput).focus();
     if (type === 'rename') {
-      nameInput.setSelectionRange(0, model.renameSelectionEnd(item));
+      const position = model.renameCaretPosition(item);
+      nameInput.setSelectionRange(position, position);
     }
   }
 
@@ -954,10 +1009,31 @@
     if (handle) paintExportHandle(handle);
   }
 
+  async function reportTransfers(result, message) {
+    const transfers = await window.serverFileHub.getTransfers().catch(() => null);
+    if (!transfers) {
+      window.serverFileHubUI.notify('Could not read transfer status.', 'error');
+      return;
+    }
+    const jobs = transfers.filter(job => result.transferIds.includes(job.id));
+    const failed = jobs.find(job => job.status === 'failed');
+    if (failed) window.serverFileHubUI.notify(`${failed.name}: ${failed.error}`, 'error');
+    else if (jobs.some(job => job.notifications !== false && job.status !== 'cancelled')) {
+      window.serverFileHubUI.notify(message, 'info');
+    }
+    handleTransferSnapshot(transfers);
+  }
+
   function updateDragProgress(transfers) {
     for (const transfer of transfers) {
-      if (!dropUploads.has(transfer.id) || ['active', 'queued'].includes(transfer.status)) continue;
+      if (!dropUploads.has(transfer.id) || ['active', 'preparing', 'queued'].includes(transfer.status)) continue;
+      if (transfer.status === 'interrupted') {
+        dropUploads.delete(transfer.id);
+        window.serverFileHubUI.notify('Upload interrupted. Open Transfers to resume.', 'warning');
+        continue;
+      }
       dropUploads.delete(transfer.id);
+      if (transfer.notifications === false && transfer.status !== 'failed') continue;
       const message = transfer.status === 'completed'
         ? `Uploaded ${transfer.serverPath}` : `${transfer.name}: ${transfer.error || 'Upload cancelled.'}`;
       window.serverFileHubUI.notify(message, transfer.status === 'completed' ? 'success' : 'warning');
@@ -974,7 +1050,7 @@
         setExportIndicator(job.serverPath, 'preparing', percent);
       }
     }
-    const running = jobs.filter(job => ['queued', 'active'].includes(job.status));
+    const running = jobs.filter(job => ['queued', 'preparing', 'active'].includes(job.status));
     cancelDrag.hidden = !running.length;
     if (running.length) {
       const bytes = jobs.reduce((total, job) => total + job.transferredBytes, 0);
@@ -1015,7 +1091,8 @@
     if (channel === 'drag:drop') {
       for (const id of result.transferIds) dropUploads.add(id);
       const skipped = result.skipped ? ` ${result.skipped} skipped.` : '';
-      window.serverFileHubUI.notify(`${result.transferIds.length} uploads added to Transfers.${skipped}`, 'info');
+      await reportTransfers(result, `${result.transferIds.length} uploads added to Transfers.${skipped}`);
+      return;
     } else {
       result.transferIds.forEach((id, index) => {
         const path = result.filePaths[index];
@@ -1124,7 +1201,7 @@
     let sourcePaths = items.map(itemPath);
     try {
       if (droppedItems) {
-        const listing = await window.serverFileHub.listFiles(destinationDirectory);
+        const listing = await window.serverFileHub.inspectDirectory(destinationDirectory);
         const names = new Set(listing.items.map(item => item.name));
         const conflicts = items.filter(item => names.has(item.name));
         if (conflicts.length) {
@@ -1215,12 +1292,7 @@
         setOperationBusy(false);
         closeOperationModal();
         if (result.cancelled) return;
-        const transfers = await window.serverFileHub.getTransfers();
-        handleTransferSnapshot(transfers);
-        window.serverFileHubUI.notify(
-          `${result.transferIds.length} upload${result.transferIds.length === 1 ? '' : 's'} added to Transfers.`,
-          'success'
-        );
+        await reportTransfers(result, `${result.transferIds.length} uploads added to Transfers.`);
         return;
       } else {
         setOperationBusy(false);
@@ -1252,8 +1324,51 @@
     }
   }
 
+  function updateClipboard(value) {
+    clipboard = value;
+    cutPaths = new Set(value.action === 'move' ? value.sourcePaths : []);
+    updateSelectionView();
+  }
+
+  async function refreshClipboard() {
+    try {
+      updateClipboard(await window.serverFileHub.getClipboardState());
+    } catch {
+      window.serverFileHubUI.notify('Could not check the file clipboard.', 'error');
+    }
+  }
+
+  async function pasteFiles() {
+    if (atLocations()) return window.serverFileHubUI.notify('Open a disk or folder before pasting.', 'info');
+    if (state.operationPending || state.pendingPath) return;
+    state.operationPending = true;
+    updateContextMenu();
+    try {
+      const result = await window.serverFileHub.pasteFiles();
+      if (result.cancelled) return;
+      if (result.action === 'upload') {
+        updateClipboard({ action: 'upload', sourcePaths: [] });
+        for (const id of result.transferIds) dropUploads.add(id);
+        const skipped = result.skipped ? ` ${result.skipped} skipped.` : '';
+        await reportTransfers(result, `${result.transferIds.length} uploads added to Transfers.${skipped} Local files are kept.`);
+        return;
+      }
+      updateClipboard(result.clipboard);
+      const changed = result.results.some(item => item.success);
+      const refreshFailed = changed && !await refreshAfterOperation();
+      showBatchResult(result.action, result.results, refreshFailed);
+    } catch (error) {
+      window.serverFileHubUI.notify(error.message || 'Could not paste files.', 'error');
+    } finally {
+      state.operationPending = false;
+      renderStatus(visibleItems());
+      updateContextMenu();
+    }
+  }
+
   async function handleContextCommand(command) {
     if (state.operationPending) return;
+    if (atLocations() && !['Open', 'Copy Path'].includes(command)) return;
     const items = selectedItems();
     if (command === 'Open') {
       if (items.length === 1 && items[0].type === 'directory') {
@@ -1280,12 +1395,7 @@
       if (!filePaths.length || filePaths.length !== items.length) return;
       try {
         const result = await window.serverFileHub.startDownloads(filePaths);
-        window.serverFileHubUI.notify(
-          result.transferIds.length
-            ? `${result.transferIds.length} download${result.transferIds.length === 1 ? '' : 's'} added to Transfers.`
-            : 'No downloads were started.',
-          result.cancelled ? 'info' : 'success'
-        );
+        await reportTransfers(result, `${result.transferIds.length} downloads added to Transfers.`);
       } catch (error) {
         window.serverFileHubUI.notify(error.message || 'Could not start the downloads.', 'error');
       }
@@ -1297,7 +1407,28 @@
       }
       return;
     }
-    if (command === 'Copy' || command === 'Move') {
+    if (command === 'Paste') return pasteFiles();
+    if (command === 'Paste to Windows') {
+      try {
+        const result = await window.serverFileHub.downloadClipboardFiles();
+        await reportTransfers(result, 'See Transfers for download status.');
+      } catch (error) {
+        window.serverFileHubUI.notify(error.message || 'Could not download the copied files.', 'error');
+      }
+      return;
+    }
+    if (command === 'Copy' || command === 'Cut') {
+      if (!items.length || !items.every(item => ['file', 'directory'].includes(item.type))) return;
+      try {
+        const action = command === 'Copy' ? 'copy' : 'move';
+        updateClipboard(await window.serverFileHub.stageFiles(action, items.map(itemPath)));
+        window.serverFileHubUI.notify(`${items.length} item(s) ready to ${action}. Open a folder and press Ctrl+V.`, 'info');
+      } catch (error) {
+        window.serverFileHubUI.notify(error.message || 'Could not copy the selection.', 'error');
+      }
+      return;
+    }
+    if (command === 'Move') {
       if (items.length && items.every((item) => ['file', 'directory'].includes(item.type))) {
         openOperationModal(command.toLowerCase());
       }
@@ -1310,6 +1441,124 @@
       return;
     }
     window.serverFileHubUI.notify('This file action is not available.');
+  }
+
+  function openGlobalSearch() {
+    const dialog = document.getElementById('global-search');
+    if (dialog.open) return;
+    const form = dialog.querySelector('form');
+    const results = document.getElementById('search-results');
+    const summary = document.getElementById('search-status');
+    const more = document.getElementById('search-more');
+    const cancel = document.getElementById('search-cancel');
+    const sort = document.getElementById('search-sort');
+    let found = [];
+    let request = 0;
+    let lastStart = 0;
+    const actions = ['Open', 'Download', 'Copy', 'Move', 'Rename', 'Delete'];
+
+    async function act(item, command) {
+      dialog.close();
+      const parent = serverParentPath(item.path);
+      if (!await loadDirectory(parent)) return;
+      const actual = state.items.find(entry => entry.name === item.name && entry.type === item.type);
+      if (!actual) {
+        window.serverFileHubUI.notify('The result changed or no longer exists.', 'error');
+        return;
+      }
+      state.query = '';
+      document.getElementById('file-search').value = '';
+      state.selection = new Set([actual.name]);
+      state.anchorName = actual.name;
+      render();
+      await handleContextCommand(command);
+    }
+
+    function renderResults() {
+      const fragment = document.createDocumentFragment();
+      for (const item of model.sortItems(found, sort.value, 'asc')) {
+        const row = document.createElement('article');
+        const details = document.createElement('div');
+        const name = document.createElement('strong');
+        name.textContent = item.name;
+        const meta = document.createElement('small');
+        meta.textContent = `${item.path} • ${model.typeLabel(item)} • ${model.formatSize(item.size)} • ${model.formatModified(item.modifiedAt)}`;
+        details.append(name, meta);
+        const open = document.createElement('button');
+        open.textContent = 'Open';
+        open.className = 'preview-tool-button';
+        open.onclick = () => act(item, 'Open');
+        const menu = document.createElement('select');
+        menu.setAttribute('aria-label', `Actions for ${item.name}`);
+        menu.add(new Option('Actions', ''));
+        for (const action of actions.slice(1)) {
+          if (action !== 'Download' || item.type === 'file') menu.add(new Option(action, action));
+        }
+        menu.onchange = () => { if (menu.value) void act(item, menu.value); };
+        row.append(details, open, menu);
+        fragment.append(row);
+      }
+      results.replaceChildren(fragment);
+    }
+
+    async function search(query) {
+      const id = ++request;
+      if (query) {
+        found = [];
+        results.replaceChildren();
+      }
+      more.hidden = true;
+      cancel.disabled = false;
+      summary.textContent = 'Searching…';
+      try {
+        const page = await window.serverFileHub.searchFiles(query);
+        if (id !== request || page.cancelled) return;
+        found.push(...page.items);
+        renderResults();
+        more.hidden = !page.cursor;
+        summary.textContent = found.length || page.cursor ? `${page.count} results` : 'No results';
+        if (page.truncated) summary.textContent += ' • Limit reached';
+        if (page.skipped) summary.textContent += ` • ${page.skipped} inaccessible`;
+      } catch (error) {
+        if (id === request) summary.textContent = error.message || 'Search failed.';
+      } finally {
+        if (id === request) cancel.disabled = more.hidden;
+      }
+    }
+    form.onsubmit = event => {
+      event.preventDefault();
+      if (Date.now() - lastStart < 300) return;
+      lastStart = Date.now();
+      const data = form.elements;
+      const query = { q: data.q.value.trim(), path: data.path.value, type: data.type.value,
+        extension: data.extension.value.trim() };
+      for (const key of ['minSize', 'maxSize']) {
+        if (data[key].value !== '') query[key] = Number(data[key].value);
+      }
+      if (data.after.value) query.after = new Date(data.after.value + 'T00:00:00').getTime();
+      if (data.before.value) query.before = new Date(data.before.value + 'T23:59:59.999').getTime();
+      void search(query);
+    };
+    more.onclick = () => search(null);
+    sort.onchange = renderResults;
+    cancel.onclick = () => {
+      request++;
+      void window.serverFileHub.cancelSearch();
+      cancel.disabled = true;
+      more.hidden = true;
+      summary.textContent = 'Search cancelled.';
+    };
+    document.getElementById('search-close').onclick = () => dialog.close();
+    dialog.onclose = () => {
+      request++;
+      void window.serverFileHub.cancelSearch();
+    };
+    results.replaceChildren();
+    summary.textContent = '';
+    cancel.disabled = true;
+    more.hidden = true;
+    dialog.showModal();
+    form.elements.q.focus();
   }
 
   function clearDropTarget() {
@@ -1329,7 +1578,7 @@
   function dropTarget(element, copy = false) {
     if (state.operationPending || state.modalOperation || state.preview || state.pendingPath) return null;
     const target = element?.closest('[data-drop-directory]');
-    if (!target || (!browser.contains(target) && !target.closest('[aria-label="Breadcrumb"]'))) return null;
+    if (!target || (!browser.contains(target) && !target.closest('[aria-label="Breadcrumb"], #location-tabs'))) return null;
     const directory = target.dataset.dropDirectory;
     if (dragged) {
       if (target === browser || state.currentPath !== dragged.directory || !dragged.items
@@ -1342,7 +1591,7 @@
   // A fast Windows gesture can finish before Chromium sends an HTML dragover.
   // Capture the pointer for server moves and resolve the actual target at release.
   browser.addEventListener('pointerdown', event => {
-    if (event.button !== 0 || event.target.closest('[data-drag-file]')) return;
+    if (atLocations() || event.button !== 0 || event.target.closest('[data-drag-file]')) return;
     const row = event.target.closest('[data-action="select-file"]');
     if (!row || !['file', 'directory'].includes(row.dataset.type)
         || state.operationPending || state.pendingPath || state.modalOperation) return;
@@ -1429,6 +1678,10 @@
   }
   browser.addEventListener('dragenter', showUploadTarget);
   browser.addEventListener('dragover', showUploadTarget);
+  const locationTabs = document.getElementById('location-tabs');
+  locationTabs.addEventListener('dragover', showUploadTarget);
+  locationTabs.addEventListener('dragleave', clearDropTarget);
+  locationTabs.addEventListener('drop', endDrag);
 
   browser.addEventListener('dragleave', event => {
     if (!browser.contains(event.relatedTarget)) clearDropTarget();
@@ -1451,6 +1704,7 @@
 
   document.addEventListener('click', (event) => {
     if (!(event.target instanceof Element)) return;
+    if (event.target.closest('dialog')) return;
     if (event.target.closest('[data-drag-file], #cancel-drag')) return;
     const header = event.target.closest('[data-sort-key]');
     if (header) {
@@ -1461,10 +1715,11 @@
     const action = event.target.closest('[data-action]');
     if (action) {
       switch (action.dataset.action) {
-        case 'settings':
-          window.serverFileHubUI.notify('Settings are not part of this stage.');
+        case 'global-search':
+          openGlobalSearch();
           break;
         case 'navigate-path':
+          if (state.preview || state.operationPending || state.modalOperation) return;
           if (action.dataset.parentEntry && event.detail > 1) return;
           void loadDirectory(action.dataset.path);
           break;
@@ -1569,6 +1824,8 @@
   });
 
   document.addEventListener('keydown', (event) => {
+    if (event.isComposing || event.defaultPrevented) return;
+    if (event.target instanceof Element && event.target.closest('dialog')) return;
     if (state.unsavedPrompt && event.key === 'Escape') {
       event.preventDefault();
       resolveUnsavedPrompt('stay');
@@ -1605,11 +1862,26 @@
     if (event.target instanceof Element
         && event.target.closest('input, textarea, select, [contenteditable="true"]')) return;
 
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
+    const key = event.key.toLowerCase();
+    if (event.ctrlKey && !event.metaKey && !event.altKey && event.shiftKey && key === 'n') {
+      event.preventDefault();
+      if (!event.repeat) openOperationModal('create-directory');
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && key === 'a') {
       event.preventDefault();
       state.selection = model.selectVisibleItems(visibleItems());
       state.anchorName = null;
       updateSelectionView();
+      return;
+    }
+    if (event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey
+        && ['c', 'x', 'v', 'r'].includes(key)) {
+      event.preventDefault();
+      if (event.repeat || state.operationPending || state.pendingPath) return;
+      closeContextMenu();
+      if (key === 'r') void loadDirectory(state.currentPath);
+      else void handleContextCommand({ c: 'Copy', x: 'Cut', v: 'Paste' }[key]);
       return;
     }
     if (event.key === 'Escape') {
@@ -1617,6 +1889,15 @@
       state.anchorName = null;
       closeContextMenu();
       updateSelectionView();
+      return;
+    }
+    if (event.ctrlKey || event.metaKey || event.shiftKey || (event.altKey && event.key !== 'ArrowLeft')) return;
+    if (event.key === 'F2' || event.key === 'Delete') {
+      event.preventDefault();
+      if (!event.repeat && !state.pendingPath) {
+        closeContextMenu();
+        void handleContextCommand(event.key === 'F2' ? 'Rename' : 'Delete');
+      }
       return;
     }
     if (event.key === 'Backspace' || (event.altKey && event.key === 'ArrowLeft')) {
@@ -1627,7 +1908,7 @@
       return;
     }
     if ((event.key === 'Enter' || event.key === ' ') && event.target instanceof Element) {
-      if (event.target.closest('[data-drag-file]')) return;
+      if (event.target.closest('button, a')) return;
       const header = event.target.closest('[data-sort-key]');
       if (header) {
         event.preventDefault();
@@ -1635,6 +1916,11 @@
         return;
       }
       const element = event.target.closest('[data-action="select-file"]');
+      if (!element && event.key === 'Enter' && state.selection.size === 1) {
+        event.preventDefault();
+        if (!event.repeat) void handleContextCommand('Open');
+        return;
+      }
       if (element) {
         event.preventDefault();
         const item = state.items.find((entry) => entry.name === element.dataset.name);
@@ -1662,8 +1948,9 @@
 
   document.addEventListener('contextmenu', (event) => {
     if (!(event.target instanceof Element)) return;
+    if (atLocations()) return;
     const element = event.target.closest('[data-action="select-file"]');
-    if (!element) return;
+    if (!element && !event.target.closest('#file-browser')) return;
     event.preventDefault();
     openContextMenu(event, element);
   });
@@ -1730,14 +2017,20 @@
     event.returnValue = '';
   });
 
-  window.serverFileHubUI.initPage('files').then(({ active }) => {
+  window.serverFileHubUI.initPage('files').then(async ({ active, status }) => {
     if (active) {
       setView(state.view);
-      void loadDirectory('/');
+      void refreshClipboard();
+      const directory = status?.rememberDirectory ? status.filesDirectory : '/';
+      const loading = loadDirectory(directory);
       window.serverFileHub.onTransfersChanged(handleTransferSnapshot);
       void window.serverFileHub.getTransfers().then(handleTransferSnapshot).catch(() => {
         window.serverFileHubUI.notify('Could not read transfer status.', 'error');
       });
+      if (!await loading && directory !== '/' && state.requestId === 1
+          && window.serverFileHubUI.getState().connectionStatus === 'connected') {
+        await loadDirectory('/');
+      }
     }
   }).catch(() => window.serverFileHubUI.notify('Could not verify the active connection.', 'error'));
 })();

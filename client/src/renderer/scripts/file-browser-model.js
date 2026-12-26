@@ -30,6 +30,7 @@
   }
 
   function rootLabel(serverInfo) {
+    if (serverInfo?.locations?.length) return 'Locations';
     const root = serverInfo?.rootDir;
     if (typeof root !== 'string' || !root) return 'Server';
     if (root === '/') return serverInfo.platform === 'linux' ? 'Linux' : 'Root';
@@ -45,7 +46,9 @@
     let currentPath = '';
     for (const name of normalized.slice(1).split('/')) {
       currentPath += `/${name}`;
-      result.push({ name, path: currentPath });
+      const disk = serverInfo?.platform === 'win32' && /^[A-Za-z]$/.test(name)
+        && serverInfo.locations?.some(item => item.disk && item.name === name && currentPath === '/' + name);
+      result.push({ name: disk ? name + ':' : name, path: currentPath });
     }
     return result;
   }
@@ -152,7 +155,7 @@
       : new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(date);
   }
 
-  function renameSelectionEnd(item) {
+  function renameCaretPosition(item) {
     const dot = item.name.lastIndexOf('.');
     return item.type === 'file' && dot > 0 && dot < item.name.length - 1
       ? dot : item.name.length;
@@ -188,7 +191,7 @@
     selectVisibleItems,
     formatSize,
     formatModified,
-    renameSelectionEnd,
+    renameCaretPosition,
     typeLabel,
     iconFor
   });

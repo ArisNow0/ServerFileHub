@@ -1,6 +1,9 @@
 const path = require('node:path');
+const { randomUUID } = require('node:crypto');
 const fs = require('node:fs/promises');
 const { createDragFiles } = require('./dragFiles');
+const { createWindowsClipboard } = require('./windowsClipboard');
+const { createConsoleWindows } = require('./consoleWindows');
 const {
   copyFile: copyServerFile,
   createDirectory: createServerDirectory,
@@ -9,6 +12,8 @@ const {
   deleteFile: deleteServerFile,
   downloadServerFile,
   listServerDirectory,
+  searchServer,
+  cancelSearch,
   isSameOrDescendantPath,
   moveFile: moveServerFile,
   normalizeDirectoryPath,
@@ -23,6 +28,7 @@ const {
 } = require('./serverClient');
 const { PAGE_FILES } = require('./appState');
 const { createTransferManager } = require('./transferManager');
+const { defaults } = require('./transferSettings');
 const pagesDirectory = path.resolve(__dirname, '..', 'renderer', 'pages');
 
 const HEALTH_CHECK_INTERVAL_MS = 15000;
@@ -156,6 +162,8 @@ function registerIpc(connectionStore, {
   getDownloadsPath = () => null,
   dragCacheRoot,
   transferFileSystem,
+  transferSettings,
+  journal,
   confirmDelete: confirmDeletion = async ({ count, containsDirectories }) => {
     const { response } = await require('electron').dialog.showMessageBox(getMainWindow(), {
       type: 'warning',
@@ -171,10 +179,21 @@ function registerIpc(connectionStore, {
     return response === 0;
   },
   clipboardWriteText = (value) => require('electron').clipboard.writeText(value),
+  windowsClipboard,
   healthCheckIntervalMs = HEALTH_CHECK_INTERVAL_MS,
   logger = console
 }) {
   let activeConnection = null;
+  const consoles = createConsoleWindows(ipcMain, () => activeConnection);
+  let search = null;
+  const searchClient = randomUUID();
+  if (windowsClipboard === undefined && process.platform === 'win32') {
+    try {
+      windowsClipboard = createWindowsClipboard(MAX_TRANSFER_FILES);
+    } catch (error) {
+      logger.error('[clipboard] Windows file list unavailable', { name: error.name });
+    }
+  }
   let serverInfoRequest = null;
   let monitorTimer = null;
   let monitorPending = false;
@@ -305,6 +324,8 @@ function registerIpc(connectionStore, {
 
   function updateConnectionAfterFileFailure(connection, error) {
     if (activeConnection !== connection || !isConnectionFailure(error)) return;
+    consoles.closeAll();
+    stopSearch();
     activeConnection = null;
     stopHealthMonitor();
     appState.update({
@@ -316,13 +337,20 @@ function registerIpc(connectionStore, {
   }
 
   function refreshServerInfo(connection) {
-    if (serverInfoRequest?.connection === connection) return serverInfoRequest.promise;
+    const overview = appState.getSnapshot().currentPage === 'overview';
+    if (serverInfoRequest?.connection === connection) {
+      if (overview && !serverInfoRequest.overview) {
+        return serverInfoRequest.promise.then(() => refreshServerInfo(connection));
+      }
+      return serverInfoRequest.promise;
+    }
 
-    const request = { connection, promise: null };
+    const request = { connection, overview, promise: null };
     request.promise = (async () => {
       const result = await connectServer({
         url: connection.url,
         token: connection.token,
+        overview,
         timeoutMs: 8000
       });
       if (activeConnection !== connection
@@ -340,7 +368,12 @@ function registerIpc(connectionStore, {
     return request.promise;
   }
 
+  const getSettings = () => transferSettings?.get() || defaults;
+  const getServerLimit = () => appState.getSnapshot().serverInfo?.maxUploadSize || 0;
   const transferManager = createTransferManager({
+    journal,
+    getSettings,
+    getServerLimit,
     getConnection: () => activeConnection,
     getMainWindow,
     getDownloadsPath,
@@ -442,6 +475,7 @@ function registerIpc(connectionStore, {
   }
 
   async function connect(config) {
+    consoles.closeAll();
     let connection;
     try {
       connection = validateConnectionConfig(config);
@@ -457,8 +491,9 @@ function registerIpc(connectionStore, {
     }
 
     stopHealthMonitor();
+    stopSearch();
     activeConnection = null;
-    void transferManager.cancelAll();
+    await transferManager.cancelAll();
     appState.update({
       connectionStatus: 'connecting',
       serverInfo: null,
@@ -485,7 +520,8 @@ function registerIpc(connectionStore, {
       throw Object.assign(new Error(message), { clientMessage: message });
     }
 
-    activeConnection = { url: result.baseUrl, token: connection.token };
+    activeConnection = { url: result.baseUrl, token: connection.token, resumable: result.info.resumableTransfers === true };
+    transferManager.applySettings();
     appState.update({
       connectionStatus: 'connected',
       serverInfo: result.info,
@@ -524,6 +560,8 @@ function registerIpc(connectionStore, {
         await refreshServerInfo(monitoredConnection);
       } catch (error) {
         if (activeConnection === monitoredConnection) {
+          consoles.closeAll();
+          stopSearch();
           activeConnection = null;
           stopHealthMonitor();
           const message = publicConnectionError(error);
@@ -542,6 +580,15 @@ function registerIpc(connectionStore, {
   }
 
   handle('app:get-state', () => appState.getSnapshot());
+  handle('console:open', () => {
+    requireActiveConnection();
+    consoles.open(appState.getSnapshot().serverInfo);
+  });
+
+  handle('app:remember-directory', (_event, enabled) => {
+    if (typeof enabled !== 'boolean') invalidFileRequest('Invalid directory preference.');
+    return appState.update({ rememberDirectory: enabled });
+  });
 
   handle('app:navigate', async (event, page) => {
     const window = assertMainRenderer(event);
@@ -555,6 +602,7 @@ function registerIpc(connectionStore, {
       ? 'connection'
       : page;
     const previousPage = snapshot.currentPage;
+    if (previousPage === 'files' && targetPage !== 'files') stopSearch();
     appState.update({ currentPage: targetPage });
     try {
       await window.loadFile(path.join(pagesDirectory, PAGE_FILES[targetPage]));
@@ -568,7 +616,9 @@ function registerIpc(connectionStore, {
   handle('connection:connect', (_event, config) => connect(config));
 
   handle('connection:disconnect', async () => {
+    consoles.closeAll();
     stopHealthMonitor();
+    stopSearch();
     activeConnection = null;
     const snapshot = appState.update({
       connectionStatus: 'disconnected',
@@ -616,7 +666,55 @@ function registerIpc(connectionStore, {
     }
   });
 
-  handle('files:list', async (_event, requestedPath) => {
+  function stopSearch() {
+    const current = search;
+    search = null;
+    if (!current) return;
+    current.controller.abort();
+    if (current.cursor) {
+      void cancelSearch({ baseUrl: current.connection.url, token: current.connection.token,
+        clientId: searchClient, cursor: current.cursor }).catch(() => {});
+    }
+  }
+
+  handle('files:cancel-search', () => stopSearch());
+  handle('files:search', async (event, query) => {
+    const connection = requireFilesPage(event);
+    if (query !== null) {
+      validateRequestObject(query, ['q', 'path', 'type', 'extension', 'minSize', 'maxSize', 'after', 'before']);
+      if (typeof query.q !== 'string' || query.q.length > 255 || !['all', 'directory', 'file'].includes(query.type)
+          || typeof query.extension !== 'string' || query.extension.length > 64
+          || ['minSize', 'maxSize', 'after', 'before'].some(key => query[key] !== undefined
+            && (!Number.isSafeInteger(query[key]) || query[key] < 0))) invalidFileRequest('Invalid search filters.');
+      query.path = validateOperationPath(query.path, true);
+      stopSearch();
+      search = { connection, controller: new AbortController(), scope: query.path };
+    } else if (!search?.cursor || search.connection !== connection || search.busy) {
+      invalidFileRequest('Start a new search.');
+    }
+    const current = search;
+    current.busy = true;
+    try {
+      const result = await searchServer({ baseUrl: connection.url, token: connection.token, clientId: searchClient,
+        signal: current.controller.signal, query: query || { cursor: current.cursor } });
+      if (search !== current || connection !== activeConnection) return { cancelled: true };
+      if (current.scope !== '/' && result.items.some(item => !isSameOrDescendantPath(current.scope, item.path))) {
+        invalidFileRequest();
+      }
+      current.cursor = result.cursor;
+      return { ...result, cursor: Boolean(result.cursor) };
+    } catch (error) {
+      if (current.controller.signal.aborted) return { cancelled: true };
+      stopSearch();
+      invalidFileRequest(error.status === 410 ? 'Search expired. Start a new search.' : publicFileError(error));
+    } finally {
+      current.busy = false;
+    }
+  });
+
+  let latestDirectoryRequest = 0;
+  handle('files:list', async (_event, requestedPath, browsing = true) => {
+    if (typeof browsing !== 'boolean') invalidFileRequest();
     let directoryPath;
     try {
       directoryPath = normalizeDirectoryPath(requestedPath);
@@ -633,6 +731,7 @@ function registerIpc(connectionStore, {
     }
 
     const connection = activeConnection;
+    const requestId = browsing ? ++latestDirectoryRequest : null;
     try {
       const result = await listDirectory({
         baseUrl: connection.url,
@@ -645,6 +744,9 @@ function registerIpc(connectionStore, {
         const error = new Error('The server connection changed. Reconnect and try again.');
         error.kind = 'connection_changed';
         throw error;
+      }
+      if (requestId === latestDirectoryRequest && appState.getSnapshot().filesDirectory !== directoryPath) {
+        appState.update({ filesDirectory: directoryPath });
       }
       return result;
     } catch (error) {
@@ -765,11 +867,12 @@ function registerIpc(connectionStore, {
     return { cancelled: false, results };
   });
 
-  handle('files:copy', async (_event, request) => {
+  async function transferItems(action, request) {
     validateRequestObject(request, ['sourcePaths', 'destinationDirectory']);
     const sourcePaths = validateSourcePaths(request.sourcePaths);
     const destinationDirectory = validateOperationPath(request.destinationDirectory, true);
     const connection = requireActiveConnection();
+    const operation = action === 'copy' ? copyFileRequest : moveFileRequest;
     const results = [];
     let connectionLost = false;
     for (const sourcePath of sourcePaths) {
@@ -778,7 +881,7 @@ function registerIpc(connectionStore, {
         results.push({
           sourcePath,
           success: false,
-          message: 'A folder cannot be copied into itself or one of its subfolders.'
+          message: `A folder cannot be ${action === 'copy' ? 'copied' : 'moved'} into itself or one of its subfolders.`
         });
         continue;
       }
@@ -791,8 +894,8 @@ function registerIpc(connectionStore, {
         continue;
       }
       const outcome = await performFileOperation(
-        'files:copy',
-        copyFileRequest,
+        `files:${action}`,
+        operation,
         { sourcePath, destinationDirectory },
         connection
       );
@@ -802,46 +905,10 @@ function registerIpc(connectionStore, {
         : { sourcePath, success: false, message: outcome.message });
     }
     return { results };
-  });
+  }
 
-  handle('files:move', async (_event, request) => {
-    validateRequestObject(request, ['sourcePaths', 'destinationDirectory']);
-    const sourcePaths = validateSourcePaths(request.sourcePaths);
-    const destinationDirectory = validateOperationPath(request.destinationDirectory, true);
-    const connection = requireActiveConnection();
-    const results = [];
-    let connectionLost = false;
-    for (const sourcePath of sourcePaths) {
-      const destinationPath = path.posix.join(destinationDirectory, path.posix.basename(sourcePath));
-      if (!connectionLost && isSameOrDescendantPath(sourcePath, destinationPath)) {
-        results.push({
-          sourcePath,
-          success: false,
-          message: 'A folder cannot be moved into itself or one of its subfolders.'
-        });
-        continue;
-      }
-      if (connectionLost) {
-        results.push({
-          sourcePath,
-          success: false,
-          message: 'Not attempted because the server connection was lost.'
-        });
-        continue;
-      }
-      const outcome = await performFileOperation(
-        'files:move',
-        moveFileRequest,
-        { sourcePath, destinationDirectory },
-        connection
-      );
-      connectionLost = outcome.connectionLost === true;
-      results.push(outcome.success
-        ? { sourcePath, success: true, destination: outcome.result.destination }
-        : { sourcePath, success: false, message: outcome.message });
-    }
-    return { results };
-  });
+  handle('files:copy', (_event, request) => transferItems('copy', request));
+  handle('files:move', (_event, request) => transferItems('move', request));
 
   handle('files:copy-path', async (_event, requestedPath) => {
     const filePath = validateOperationPath(requestedPath);
@@ -852,10 +919,83 @@ function registerIpc(connectionStore, {
   function requireFilesPage(event) {
     if (appState.getSnapshot().currentPage !== 'files'
         || (event.sender.mainFrame && event.senderFrame !== event.sender.mainFrame)) {
-      invalidFileRequest('Drag and drop is only available in the file browser.');
+      invalidFileRequest('This operation is only available in the file browser.');
     }
     return requireActiveConnection();
   }
+
+  function clipboardState(connection) {
+    const staged = connection.fileClipboard;
+    if (windowsClipboard?.hasFiles() && (!staged || staged.sequence !== windowsClipboard.sequence())) {
+      connection.fileClipboard = null;
+      return { action: 'upload', sourcePaths: [] };
+    }
+    return { action: staged?.action || null, sourcePaths: staged?.sourcePaths || [] };
+  }
+
+  handle('clipboard:state', event => clipboardState(requireFilesPage(event)));
+
+  handle('clipboard:stage', (event, request) => {
+    const connection = requireFilesPage(event);
+    validateRequestObject(request, ['action', 'sourcePaths']);
+    if (!['copy', 'move'].includes(request.action)) invalidFileRequest();
+    const sourcePaths = validateSourcePaths(request.sourcePaths);
+    const { filesDirectory } = appState.getSnapshot();
+    if (sourcePaths.some(file => path.posix.dirname(file) !== filesDirectory)) invalidFileRequest();
+    connection.fileClipboard = { action: request.action, sourcePaths, sequence: windowsClipboard?.sequence() };
+    return clipboardState(connection);
+  });
+
+  handle('clipboard:paste', async (event, ...args) => {
+    if (args.length) invalidFileRequest();
+    const connection = requireFilesPage(event);
+    const { filesDirectory: destinationDirectory } = appState.getSnapshot();
+    const { action, sourcePaths } = clipboardState(connection);
+    if (!action) invalidFileRequest('Copy or cut server items, or copy files in Windows Explorer first.');
+    if (action === 'upload') {
+      let files;
+      try {
+        files = windowsClipboard.readFiles();
+      } catch {
+        invalidFileRequest('Cannot read the Windows file list. Copy up to 100 files and try again.');
+      }
+      const result = await uploadLocalFiles(event, connection, destinationDirectory, files, true);
+      return { action, ...result };
+    }
+
+    const staged = connection.fileClipboard;
+    if (staged.busy) invalidFileRequest('A paste is already in progress.');
+    staged.busy = true;
+    try {
+      if (sourcePaths.some(file => isSameOrDescendantPath(file, destinationDirectory))) {
+        invalidFileRequest('A folder cannot be pasted into itself or its descendants.');
+      }
+      const accepted = await checkConflicts(connection, destinationDirectory, sourcePaths, path.posix.basename,
+        action === 'copy' ? 'Copy' : 'Move');
+      if (!accepted.length) return { cancelled: true };
+      if (connection !== requireFilesPage(event) || staged !== connection.fileClipboard
+          || destinationDirectory !== appState.getSnapshot().filesDirectory) {
+        invalidFileRequest('The destination or clipboard changed. Try again.');
+      }
+      const result = await transferItems(action, { sourcePaths: accepted, destinationDirectory });
+      if (action === 'move' && connection.fileClipboard === staged) {
+        const moved = new Set(result.results.filter(item => item.success).map(item => item.sourcePath));
+        staged.sourcePaths = sourcePaths.filter(file => !moved.has(file));
+        if (!staged.sourcePaths.length) connection.fileClipboard = null;
+      }
+      return { action, ...result, clipboard: clipboardState(connection) };
+    } finally {
+      staged.busy = false;
+    }
+  });
+
+  handle('clipboard:download', async (event, ...args) => {
+    if (args.length) invalidFileRequest();
+    const connection = requireFilesPage(event);
+    const { sourcePaths } = clipboardState(connection);
+    if (!sourcePaths.length) invalidFileRequest('Copy server files first.');
+    return transferManager.startDownloads(validateTransferPaths(sourcePaths), connection);
+  });
 
   handle('drag:export', (event, request) => {
     const connection = requireFilesPage(event);
@@ -870,17 +1010,20 @@ function registerIpc(connectionStore, {
     return dragFiles.start(filePaths, connection, request.prepareOnly ? null : event.sender);
   });
 
-  handle('drag:drop', async (event, request) => {
+  handle('drag:drop', (event, request) => {
     const connection = requireFilesPage(event);
     validateRequestObject(request, ['directoryPath', 'localPaths']);
     const directoryPath = validateOperationPath(request.directoryPath, true);
-    const { localPaths } = request;
+    return uploadLocalFiles(event, connection, directoryPath, request.localPaths);
+  });
+
+  async function uploadLocalFiles(event, connection, directoryPath, localPaths, paste = false) {
     if (!Array.isArray(localPaths) || !localPaths.length || localPaths.length > MAX_TRANSFER_FILES
         || new Set(localPaths).size !== localPaths.length
         || localPaths.some(file => typeof file !== 'string' || file.length > 32767
           || !path.isAbsolute(file) || path.normalize(file) !== file || /[\0-\x1f\x7f]/.test(file)
           || (process.platform === 'win32' && !/^[a-z]:\\[^:]+$/i.test(file)))) {
-      invalidFileRequest('Drop up to 100 local files.');
+      invalidFileRequest('Select up to 100 local files with valid paths.');
     }
     for (const file of localPaths) {
       const stat = await fs.lstat(file).catch(() => null);
@@ -888,6 +1031,19 @@ function registerIpc(connectionStore, {
       validateOperationName(path.basename(file));
     }
 
+    const accepted = getSettings().collision === 'ask'
+      ? await checkConflicts(connection, directoryPath, localPaths, path.basename, 'Upload')
+      : localPaths;
+    if (!accepted.length) return { cancelled: true };
+    if (connection !== requireFilesPage(event)) invalidFileRequest('The server connection changed.');
+    if (paste && directoryPath !== appState.getSnapshot().filesDirectory) {
+      invalidFileRequest('The destination changed. Try again.');
+    }
+    const result = await transferManager.uploadFiles(accepted, directoryPath, connection);
+    return { ...result, skipped: localPaths.length - accepted.length };
+  }
+
+  async function checkConflicts(connection, directoryPath, paths, getName, action) {
     let listing;
     try {
       listing = await listDirectory({ baseUrl: connection.url, token: connection.token, directoryPath });
@@ -898,26 +1054,24 @@ function registerIpc(connectionStore, {
     const names = new Set(listing.items.map(item => item.name));
     const conflicts = new Set();
     const accepted = [];
-    for (const file of localPaths) {
-      const name = path.basename(file);
+    for (const file of paths) {
+      const name = getName(file);
       if (names.has(name)) conflicts.add(name);
       else accepted.push(file);
       names.add(name);
     }
     if (conflicts.size) {
       const { response } = await dialog.showMessageBox(getMainWindow(), {
-        type: 'warning', title: 'Upload conflict',
-        message: 'These names already exist or occur more than once in this drop.',
+        type: 'warning', title: `${action} conflict`,
+        message: 'These names already exist or occur more than once in the selection.',
         detail: [...conflicts].join('\n'),
-        buttons: accepted.length ? ['Cancel', 'Upload remaining files'] : ['Cancel'],
+        buttons: accepted.length ? ['Cancel', `${action} remaining items`] : ['Cancel'],
         defaultId: 0, cancelId: 0
       });
-      if (response !== 1 || !accepted.length) return { cancelled: true };
+      if (response !== 1) return [];
     }
-    if (connection !== requireFilesPage(event)) invalidFileRequest('The server connection changed.');
-    const result = await transferManager.uploadFiles(accepted, directoryPath, connection);
-    return { ...result, skipped: localPaths.length - accepted.length };
-  });
+    return accepted;
+  }
 
   handle('transfers:start-upload', (_event, request) => {
     validateRequestObject(request, ['directoryPath']);
@@ -934,6 +1088,53 @@ function registerIpc(connectionStore, {
   });
 
   handle('transfers:get', () => transferManager.getSnapshot());
+
+  let chosenDirectory = null;
+  function settingsSnapshot() {
+    const settings = getSettings();
+    return { ...settings, defaultDirectory: getDownloadsPath(), serverLimit: getServerLimit() };
+  }
+  handle('settings:get', () => {
+    chosenDirectory = null;
+    return settingsSnapshot();
+  });
+  handle('settings:choose-directory', async () => {
+    const selection = await dialog.showOpenDialog(getMainWindow(), {
+      title: 'Default download directory', properties: ['openDirectory', 'createDirectory']
+    });
+    if (selection.canceled) return null;
+    const folder = selection.filePaths[0];
+    if (!path.isAbsolute(folder) || !(await fs.stat(folder)).isDirectory()) invalidFileRequest();
+    chosenDirectory = folder;
+    return folder;
+  });
+  handle('settings:save', async (_event, values) => {
+    validateRequestObject(values, [...Object.keys(defaults), 'directoryAction']);
+    const { directoryAction, ...settings } = values;
+    if (Object.hasOwn(settings, 'downloadDirectory') || !['keep', 'reset', 'choose'].includes(directoryAction)
+        || (directoryAction === 'choose' && !chosenDirectory)) invalidFileRequest();
+    settings.downloadDirectory = directoryAction === 'choose' ? chosenDirectory
+      : directoryAction === 'reset' ? null : getSettings().downloadDirectory;
+    await transferSettings.save(settings);
+    chosenDirectory = null;
+    transferManager.applySettings();
+    return settingsSnapshot();
+  });
+
+  handle('transfers:retry', (_event, id) => {
+    if (typeof id !== 'string' || id.length > 128 || !transferManager.retry(id)) {
+      invalidFileRequest('This transfer cannot be retried.');
+    }
+    return transferManager.getSnapshot();
+  });
+  handle('transfers:resume', (_event, id) => {
+    if (typeof id !== 'string' || !transferManager.resume(id)) invalidFileRequest('Cannot resume this transfer.');
+    return transferManager.getSnapshot();
+  });
+  handle('transfers:clear-history', (_event, id) => {
+    if (id !== undefined && (typeof id !== 'string' || !id || id.length > 128)) invalidFileRequest();
+    return transferManager.clearHistory(id);
+  });
 
   handle('transfers:cancel', (_event, id) => {
     if (typeof id !== 'string' || id.length > 128) {
@@ -1003,6 +1204,8 @@ function registerIpc(connectionStore, {
 
   return Object.freeze({
     async stop() {
+      consoles.closeAll();
+      stopSearch();
       activeConnection = null;
       stopHealthMonitor();
       await transferManager.stop();

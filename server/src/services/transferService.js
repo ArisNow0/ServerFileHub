@@ -5,11 +5,12 @@ const { pipeline } = require('node:stream/promises');
 const { randomUUID } = require('node:crypto');
 const { Formidable: IncomingForm } = require('formidable');
 const { HttpError } = require('../lib/errors');
-const { resolveSafePath, PathAccessError } = require('../lib/fsGuard');
-const { normalizeApiPath } = require('./fileService');
+const { resolveSafePath, PathAccessError, protectAncestors } = require('../lib/fsGuard');
+const { normalizeApiPath, ensureDestinationFree, withDestination, openRegularFile } = require('./fileService');
 
 function mapFsError(error, missingMessage = 'Объект не найден.') {
   if (error instanceof HttpError) return error;
+  if (error instanceof PathAccessError) return new HttpError(403, error.message);
   if (error?.code === 'ENOENT') return new HttpError(404, missingMessage);
   if (error?.code === 'EACCES' || error?.code === 'EPERM') return new HttpError(403, 'Нет доступа к файловому объекту.');
   if (error?.code === 'EEXIST') return new HttpError(409, 'Объект уже существует.');
@@ -71,7 +72,7 @@ function parseFormidable(req, uploadDir, maxFileSize) {
   });
 }
 
-async function uploadFile(rootDir, directoryInput, req, maxUploadSize = 10737418240) {
+async function uploadFile(rootDir, directoryInput, req, maxUploadSize = 10737418240, overwrite = false) {
   const targetDir = resolveTarget(rootDir, directoryInput, { allowRoot: true, allowMissing: false });
   let directoryStat;
   try {
@@ -101,14 +102,14 @@ async function uploadFile(rootDir, directoryInput, req, maxUploadSize = 10737418
 
     try {
       await withDestination(finalPath, async () => {
-        if (process.platform === 'win32') {
+        if (overwrite || process.platform === 'win32') {
           await fsp.rename(tempFile, finalPath);
           tempFile = null;
         } else {
           // On Ubuntu link fails atomically if the name was taken during upload.
           await fsp.link(tempFile, finalPath);
         }
-      });
+      }, overwrite);
     } catch (error) {
       throw mapFsError(error);
     }
@@ -152,28 +153,49 @@ function contentTypeForName(name) {
 }
 
 async function downloadFile(rootDir, input, req, res, next) {
-  const target = resolveTarget(rootDir, input, { allowRoot: false, allowMissing: false });
-  let stat;
+  let opened;
   try {
-    stat = await fsp.lstat(target);
+    opened = await openRegularFile(rootDir, input);
   } catch (error) {
+    if (error.status === 409) throw new HttpError(400, 'Скачивание директорий не поддерживается.');
     throw mapFsError(error);
   }
-  if (stat.isSymbolicLink()) throw new HttpError(403, 'Скачивание символических ссылок запрещено.');
-  if (!stat.isFile()) throw new HttpError(400, 'Скачивание директорий не поддерживается.');
-
+  const { target, handle, stat } = opened;
+  const identity = await handle.stat({ bigint: true });
+  const etag = '"' + [identity.dev, identity.ino, identity.size, identity.mtimeNs, identity.ctimeNs].join('-') + '"';
+  res.set('Accept-Ranges', 'bytes');
+  res.set('ETag', etag);
+  if (req.get('if-match') && req.get('if-match') !== etag) {
+    await handle.close();
+    throw new HttpError(412);
+  }
+  const range = req.get('range');
+  let start = 0;
+  let end = stat.size - 1;
+  if (range && (!req.get('if-range') || req.get('if-range') === etag)) {
+    const match = /^bytes=(\d+)-(\d*)$/.exec(range);
+    start = Number(match?.[1]);
+    if (match?.[2]) end = Math.min(end, Number(match[2]));
+    if (!Number.isSafeInteger(start) || start > end) {
+      await handle.close();
+      res.set('Content-Range', `bytes */${stat.size}`);
+      throw new HttpError(416);
+    }
+    res.status(206).set('Content-Range', `bytes ${start}-${end}/${stat.size}`);
+  }
   const name = path.basename(target);
   const fallback = name.replace(/[^\x20-\x7e]|["\\]/g, '_');
   const encoded = encodeURIComponent(name).replace(/['()*]/g, char =>
     '%' + char.charCodeAt(0).toString(16).toUpperCase());
   res.setHeader('Content-Type', contentTypeForName(name));
-  res.setHeader('Content-Length', stat.size);
+  res.setHeader('Content-Length', end - start + 1);
   res.setHeader('Content-Disposition', `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`);
 
   let stream;
   try {
-    stream = fs.createReadStream(target);
+    stream = handle.createReadStream(stat.size ? { start, end } : {});
   } catch (error) {
+    await handle.close();
     throw mapFsError(error);
   }
   stream.on('error', (error) => {
@@ -206,23 +228,13 @@ async function ensureObjectSafe(rootDir, sourceTarget) {
   return stat;
 }
 
-async function ensureDestinationFree(destination) {
-  try {
-    await fsp.lstat(destination);
-    throw new HttpError(409, 'Объект назначения уже существует.');
-  } catch (error) {
-    if (error instanceof HttpError) throw error;
-    if (error.code !== 'ENOENT') throw mapFsError(error);
-  }
-}
-
 async function copyFileExclusive(source, destination) {
   await fsp.copyFile(source, destination, fs.constants.COPYFILE_EXCL);
 }
 
-async function copyObjectRecursive(rootDir, source, destination, onCreated) {
+async function copyObjectRecursive(rootDir, destinationRoot, source, destination, onCreated) {
   resolveSafePath(rootDir, source, { allowRoot: false, allowMissing: false });
-  resolveSafePath(rootDir, destination, { allowRoot: false, allowMissing: true });
+  resolveSafePath(destinationRoot, destination, { allowRoot: false, allowMissing: true });
   const stat = await ensureObjectSafe(rootDir, source);
 
   if (stat.isFile()) {
@@ -235,26 +247,13 @@ async function copyObjectRecursive(rootDir, source, destination, onCreated) {
   onCreated?.();
   const entries = await fsp.readdir(source);
   for (const name of entries) {
-    await copyObjectRecursive(rootDir, path.join(source, name), path.join(destination, name));
+    await copyObjectRecursive(rootDir, destinationRoot, path.join(source, name), path.join(destination, name));
   }
 }
 
-const reservedDestinations = new Set();
-
-async function withDestination(destination, operation) {
-  if (reservedDestinations.has(destination)) throw new HttpError(409, 'Объект назначения занят.');
-  reservedDestinations.add(destination);
-  try {
-    await ensureDestinationFree(destination);
-    return await operation();
-  } finally {
-    reservedDestinations.delete(destination);
-  }
-}
-
-async function copyObject(rootDir, sourceInput, destinationInput) {
+async function copyObject(rootDir, sourceInput, destinationInput, destinationRoot = rootDir) {
   const source = resolveTarget(rootDir, sourceInput, { allowRoot: false, allowMissing: false });
-  const destination = resolveTarget(rootDir, destinationInput, { allowRoot: false, allowMissing: true });
+  const destination = resolveTarget(destinationRoot, destinationInput, { allowRoot: false, allowMissing: true });
   if (source === path.resolve(rootDir)) throw new HttpError(403, 'Копирование ROOT_DIR запрещено.');
 
   const sourceStat = await ensureObjectSafe(rootDir, source);
@@ -265,13 +264,13 @@ async function copyObject(rootDir, sourceInput, destinationInput) {
   await withDestination(destination, async () => {
     let created = false;
     try {
-      await copyObjectRecursive(rootDir, source, destination, () => { created = true; });
+      await copyObjectRecursive(rootDir, destinationRoot, source, destination, () => { created = true; });
     } catch (error) {
       if (created) await fsp.rm(destination, { recursive: true, force: true }).catch(() => {});
       throw mapFsError(error);
     }
   });
-  return { source: displayPath(rootDir, source), destination: displayPath(rootDir, destination) };
+  return { source: displayPath(rootDir, source), destination: displayPath(destinationRoot, destination) };
 }
 
 async function deleteOriginalTree(rootDir, target) {
@@ -290,21 +289,24 @@ async function deleteOriginalTree(rootDir, target) {
   await fsp.rmdir(target);
 }
 
-async function moveObject(rootDir, sourceInput, destinationInput) {
+async function moveObject(rootDir, sourceInput, destinationInput, destinationRoot = rootDir) {
   const source = resolveTarget(rootDir, sourceInput, { allowRoot: false, allowMissing: false });
-  const destination = resolveTarget(rootDir, destinationInput, { allowRoot: false, allowMissing: true });
+  const destination = resolveTarget(destinationRoot, destinationInput, { allowRoot: false, allowMissing: true });
   if (source === path.resolve(rootDir)) throw new HttpError(403, 'Перемещение ROOT_DIR запрещено.');
 
   const sourceStat = await ensureObjectSafe(rootDir, source);
+  if (sourceStat.isDirectory()) {
+    try { protectAncestors(source); } catch (error) { throw mapFsError(error); }
+  }
   if (sourceStat.isDirectory() && isInside(source, destination)) {
     throw new HttpError(409, 'Нельзя перемещать директорию внутрь самой себя.');
   }
 
-  await withDestination(destination, () => moveToFreeDestination(rootDir, source, destination, sourceStat));
-  return { source: displayPath(rootDir, source), destination: displayPath(rootDir, destination) };
+  await withDestination(destination, () => moveToFreeDestination(rootDir, destinationRoot, source, destination, sourceStat));
+  return { source: displayPath(rootDir, source), destination: displayPath(destinationRoot, destination) };
 }
 
-async function moveToFreeDestination(rootDir, source, destination, sourceStat) {
+async function moveToFreeDestination(rootDir, destinationRoot, source, destination, sourceStat) {
   try {
     await fsp.rename(source, destination);
   } catch (error) {
@@ -312,7 +314,7 @@ async function moveToFreeDestination(rootDir, source, destination, sourceStat) {
 
     const temp = path.join(path.dirname(destination), `.server-file-hub-move-${randomUUID()}`);
     try {
-      await copyObjectRecursive(rootDir, source, temp);
+      await copyObjectRecursive(rootDir, destinationRoot, source, temp);
       const tempStat = await fsp.lstat(temp);
       if (tempStat.isDirectory() !== sourceStat.isDirectory() || tempStat.isSymbolicLink()) {
         throw new Error('Не удалось проверить результат копирования.');

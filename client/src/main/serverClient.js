@@ -4,7 +4,7 @@ const fsPromises = require('node:fs/promises');
 const path = require('node:path');
 const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, createHash } = require('node:crypto');
 
 const FILE_OPERATION_TIMEOUT_MS = 60000;
 const MAX_EDITABLE_FILE_BYTES = 1024 * 1024;
@@ -67,10 +67,13 @@ async function requestJson(baseUrl, token, endpoint, timeoutMs = 8000, options =
   const url = `${baseUrl}${endpoint}`;
   const headers = {};
   if (token) headers.Authorization = `Bearer ${token}`;
+  if (options.clientId) headers['X-SFH-Client'] = options.clientId;
   const requestOptions = {
     method: options.method || 'GET',
     headers,
-    signal: AbortSignal.timeout(timeoutMs)
+    signal: options.signal
+      ? AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)])
+      : AbortSignal.timeout(timeoutMs)
   };
   if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json';
@@ -164,12 +167,55 @@ function validateFileListResponse(body, requestedPath) {
   return { path: responsePath, items };
 }
 
+function validateOverview(value) {
+  const result = {};
+  if (['api', 'host'].includes(value.networkScope)) result.networkScope = value.networkScope;
+  for (const key of ['hostname', 'osVersion', 'kernel', 'cpuModel']) {
+    if (typeof value[key] === 'string' && value[key].trim() && value[key].length <= 256) {
+      result[key] = value[key].trim();
+    }
+  }
+  for (const key of ['ramTotal', 'ramFree', 'ramAvailable', 'diskTotal', 'diskUsed', 'diskAvailable',
+    'inbound', 'outbound', 'cpuCores']) {
+    if (Number.isSafeInteger(value[key]) && value[key] >= 0) result[key] = value[key];
+  }
+  if (Number.isFinite(value.cpuPercent) && value.cpuPercent >= 0 && value.cpuPercent <= 100) {
+    result.cpuPercent = value.cpuPercent;
+  }
+  if (Number.isFinite(value.systemUptime) && value.systemUptime >= 0) result.systemUptime = value.systemUptime;
+  if (Array.isArray(value.loadAverage) && value.loadAverage.length === 3
+      && value.loadAverage.every(number => Number.isFinite(number) && number >= 0)) {
+    result.loadAverage = [...value.loadAverage];
+  }
+  return result;
+}
+
 function validateServerInfoResponse(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     throw connectionError('api', 'Сервер вернул некорректную информацию.');
   }
 
   const info = {};
+  if (body.overview && typeof body.overview === 'object' && !Array.isArray(body.overview)) {
+    info.overview = validateOverview(body.overview);
+  }
+  if (body.resumableTransfers === true) info.resumableTransfers = true;
+  if (body.consoleEnabled === true) info.consoleEnabled = true;
+  if (body.locations !== undefined) {
+    if (!Array.isArray(body.locations) || !body.locations.length || body.locations.length > 32) {
+      throw connectionError('api', 'Invalid server locations.');
+    }
+    const seen = new Set();
+    info.locations = body.locations.map(location => {
+      const name = location?.name;
+      if (typeof name !== 'string' || !/^[\p{L}\p{N}_-][\p{L}\p{N} _-]{0,63}$/u.test(name)
+          || name.trim() !== name || seen.has(name.toLowerCase())) {
+        throw connectionError('api', 'Invalid server location.');
+      }
+      seen.add(name.toLowerCase());
+      return { name, disk: location.disk === true };
+    });
+  }
   const stringFields = {
     version: 128,
     nodeVersion: 128,
@@ -183,12 +229,40 @@ function validateServerInfoResponse(body) {
       info[field] = body[field];
     }
   }
+  if (Number.isSafeInteger(body.maxUploadSize) && body.maxUploadSize > 0) {
+    info.maxUploadSize = body.maxUploadSize;
+  }
   for (const field of ['uptime', 'uptimeSeconds']) {
     if (typeof body[field] === 'number' && Number.isFinite(body[field]) && body[field] >= 0) {
       info[field] = body[field];
     }
   }
   return info;
+}
+
+async function searchServer({ baseUrl, token, clientId, query, signal }) {
+  const params = new URLSearchParams(query);
+  const page = await requestJson(baseUrl, token, '/api/files/search?' + params, 30000, { clientId, signal });
+  if (!Array.isArray(page?.items) || page.items.length > 100 || !Number.isSafeInteger(page.count)
+      || page.count < 0 || page.count > 5000 || (page.cursor !== null && !/^[a-f0-9-]{36}$/.test(page.cursor))) {
+    throw invalidFileListResponse();
+  }
+  const items = validateFileListResponse({ path: '/', items: page.items }, '/').items;
+  for (const [index, item] of items.entries()) {
+    const remote = page.items[index].path;
+    if (item.type === 'symlink' || normalizeFilePath(remote) !== remote
+        || path.posix.basename(remote) !== item.name) throw invalidFileListResponse();
+    item.path = remote;
+  }
+  return { items, count: page.count, cursor: page.cursor, truncated: page.truncated === true,
+    skipped: Number.isSafeInteger(page.skipped) ? page.skipped : 0 };
+}
+
+async function cancelSearch({ baseUrl, token, clientId, cursor }) {
+  await fetch(baseUrl + '/api/files/search/' + cursor, {
+    method: 'DELETE', signal: AbortSignal.timeout(3000),
+    headers: { Authorization: 'Bearer ' + token, 'X-SFH-Client': clientId }
+  });
 }
 
 async function listServerDirectory({ baseUrl, token, directoryPath, timeoutMs = 8000 }) {
@@ -420,14 +494,14 @@ function isSameOrDescendantPath(sourcePath, destinationPath) {
     && !path.posix.isAbsolute(relative));
 }
 
-async function statServerObject({ baseUrl, token, filePath, timeoutMs = 8000 }) {
+async function statServerObject({ baseUrl, token, filePath, timeoutMs = 8000, signal }) {
   const sourcePath = normalizeFilePath(filePath);
   const query = new URLSearchParams({ path: sourcePath });
   const body = await requestJson(
     baseUrl,
     token,
     `/api/files/stat?${query.toString()}`,
-    timeoutMs
+    timeoutMs, { signal }
   );
   if (!body || typeof body !== 'object' || Array.isArray(body)
       || body.name !== path.posix.basename(sourcePath)
@@ -497,11 +571,33 @@ function reportTransferProgress(onProgress, transferredBytes, totalBytes) {
   }
 }
 
+// Pace payload bytes at the stream boundary. The consumer controls when the next chunk is read.
+async function* limitedChunks(source, bytesPerSecond, signal) {
+  let next = performance.now();
+  for await (const chunk of source) {
+    if (!bytesPerSecond) {
+      yield chunk;
+      continue;
+    }
+    const step = Math.max(1, Math.floor(bytesPerSecond / 10));
+    for (let offset = 0; offset < chunk.length; offset += step) {
+      const part = chunk.subarray(offset, offset + step);
+      next = Math.max(next, performance.now()) + part.length * 1000 / bytesPerSecond;
+      await delay(Math.ceil(next - performance.now()), undefined, { signal });
+      yield part;
+    }
+  }
+}
+
 async function uploadServerFile({
   baseUrl,
   token,
   localPath,
   directoryPath,
+  remoteName,
+  overwrite = false,
+  maxUploadBytes = 0,
+  bytesPerSecond = 0,
   signal,
   timeoutMs = 0,
   onProgress
@@ -513,7 +609,7 @@ async function uploadServerFile({
     throw transferError('authentication', 'An API Token is required.');
   }
   const targetDirectory = normalizeDirectoryPath(directoryPath);
-  const name = validateTransferFileName(path.basename(localPath));
+  const name = validateTransferFileName(remoteName ?? path.basename(localPath));
   const targetPath = targetDirectory === '/' ? `/${name}` : `${targetDirectory}/${name}`;
 
   let stat;
@@ -528,6 +624,9 @@ async function uploadServerFile({
     throw transferError('local_read', 'The selected path is not a regular file.');
   }
 
+  if (maxUploadBytes && stat.size > maxUploadBytes) {
+    throw transferError('size_limit', 'File exceeds the upload limit.');
+  }
   const boundary = `----ServerFileHub${randomUUID()}`;
   const escapedName = name.replace(/(["\\])/g, '\\$1');
   const prefix = Buffer.from(
@@ -535,12 +634,13 @@ async function uploadServerFile({
       + 'Content-Type: application/octet-stream\r\n\r\n'
   );
   const suffix = Buffer.from(`\r\n--${boundary}--\r\n`);
-  const fileStream = fs.createReadStream(localPath);
+  const requestSignal = transferRequestSignal(signal, timeoutMs);
+  const fileStream = fs.createReadStream(localPath, { signal: requestSignal.signal });
   let transferredBytes = 0;
   const multipartBody = Readable.from((async function* streamFile() {
     try {
       yield prefix;
-      for await (const chunk of fileStream) {
+      for await (const chunk of limitedChunks(fileStream, bytesPerSecond, requestSignal.signal)) {
         yield chunk;
         transferredBytes += chunk.length;
         reportTransferProgress(onProgress, transferredBytes, stat.size);
@@ -558,8 +658,8 @@ async function uploadServerFile({
     }
   })());
 
-  const requestSignal = transferRequestSignal(signal, timeoutMs);
   const query = new URLSearchParams({ path: targetDirectory });
+  if (overwrite) query.set('overwrite', 'true');
   try {
     const response = await fetch(
       `${normalizeServerUrl(baseUrl)}/api/files/upload?${query.toString()}`,
@@ -595,11 +695,32 @@ async function uploadServerFile({
   }
 }
 
+async function restoreDownloadPrefix(file, resume) {
+  const stat = await file.stat({ bigint: true });
+  const digest = createHash('sha256');
+  if (!resume.etag) return digest;
+  const changed = () => transferError('changed', 'The partial file changed. Start a new download.');
+  const version = fileVersion(stat);
+  const grew = Number(stat.size) > resume.offset && resume.prefixHash
+    && version.split(':').slice(0, 2).join(':') === resume.partVersion.split(':').slice(0, 2).join(':');
+  if (!stat.isFile() || (!grew && version !== resume.partVersion)) throw changed();
+  if (resume.offset) {
+    const stream = file.createReadStream({ start: 0, end: resume.offset - 1, autoClose: false });
+    for await (const chunk of stream) digest.update(chunk);
+  }
+  if (resume.prefixHash && digest.copy().digest('hex') !== resume.prefixHash) throw changed();
+  if (grew) await file.truncate(resume.offset);
+  return digest;
+}
+
 async function downloadServerFile({
   baseUrl,
   token,
   filePath,
   localPath,
+  bytesPerSecond = 0,
+  resume,
+  checkpoint,
   signal,
   timeoutMs = 0,
   onProgress
@@ -616,11 +737,30 @@ async function downloadServerFile({
   const query = new URLSearchParams({ path: sourcePath });
   let output = null;
   let outputFile = null;
+  let saveProgress;
+  let response;
   try {
-    const response = await fetch(
+    const offset = resume?.offset || 0;
+    if (resume?.etag && offset === resume.size) {
+      const stat = await fsPromises.lstat(localPath, { bigint: true });
+      if (!stat.isFile() || fileVersion(stat) !== resume.partVersion) throw transferError('changed', 'Partial data changed.');
+      const check = await fetch(`${normalizeServerUrl(baseUrl)}/api/files/download?${query}`, {
+        method: 'HEAD', signal, headers: { Authorization: 'Bearer ' + token, 'If-Match': resume.etag }
+      });
+      if (!check.ok) throw await transferApiError(check);
+      if (check.headers.get('etag') !== resume.etag) throw transferError('changed', 'Remote data changed.');
+      return { transferredBytes: offset, totalBytes: offset };
+    }
+    const headers = { Authorization: `Bearer ${token}` };
+    if (resume?.etag) headers['If-Match'] = resume.etag;
+    if (offset) {
+      headers.Range = `bytes=${offset}-`;
+      headers['If-Range'] = resume.etag;
+    }
+    response = await fetch(
       `${normalizeServerUrl(baseUrl)}/api/files/download?${query.toString()}`,
       {
-        headers: { Authorization: `Bearer ${token}` },
+        headers,
         ...(requestSignal.signal ? { signal: requestSignal.signal } : {})
       }
     );
@@ -630,18 +770,21 @@ async function downloadServerFile({
     const contentLength = response.headers.get('content-length');
     const parsedLength = contentLength === null ? null : Number(contentLength);
     const totalBytes = Number.isSafeInteger(parsedLength) && parsedLength >= 0
-      ? parsedLength
+      ? parsedLength + offset
       : null;
-    let transferredBytes = 0;
-    const progressStream = new Transform({
-      transform(chunk, _encoding, callback) {
-        transferredBytes += chunk.length;
-        reportTransferProgress(onProgress, transferredBytes, totalBytes);
-        callback(null, chunk);
-      }
-    });
+    const etag = response.headers.get('etag');
+    if (resume && (!etag || totalBytes !== resume.size || (resume.etag && resume.etag !== etag)
+        || (offset && (response.status !== 206
+          || response.headers.get('content-range') !== `bytes ${offset}-${totalBytes - 1}/${totalBytes}`)))) {
+      await response.body.cancel();
+      throw transferError('changed', 'The remote file changed. Start a new download.');
+    }
+    let transferredBytes = offset;
     try {
-      outputFile = await fsPromises.open(localPath, 'wx');
+      if (resume?.etag && !(await fsPromises.lstat(localPath)).isFile()) {
+        throw transferError('changed', 'Invalid partial file.');
+      }
+      outputFile = await fsPromises.open(localPath, resume?.etag ? 'r+' : 'wx');
     } catch (error) {
       if (error?.code === 'ENOSPC') {
         throw transferError('local_write', 'There is not enough disk space to save the file.', {
@@ -652,25 +795,71 @@ async function downloadServerFile({
         code: error?.code
       });
     }
-    output = outputFile.createWriteStream();
+    if (resume) {
+      const digest = await restoreDownloadPrefix(outputFile, resume);
+      resume.etag = etag;
+      saveProgress = async () => {
+        await outputFile.sync();
+        resume.offset = transferredBytes;
+        resume.partVersion = fileVersion(await outputFile.stat({ bigint: true }));
+        resume.prefixHash = digest.copy().digest('hex');
+        await checkpoint();
+      };
+      await saveProgress();
+      await pipeline(
+        Readable.fromWeb(response.body),
+        source => limitedChunks(source, bytesPerSecond, requestSignal.signal),
+        async source => {
+          for await (const chunk of source) {
+            if (transferredBytes + chunk.length > totalBytes) throw transferError('changed', 'Invalid download length.');
+            const { bytesWritten } = await outputFile.write(chunk, 0, chunk.length, transferredBytes);
+            if (bytesWritten !== chunk.length) throw transferError('local_write', 'Incomplete disk write.');
+            digest.update(chunk);
+            transferredBytes += bytesWritten;
+            reportTransferProgress(onProgress, transferredBytes, totalBytes);
+            if (transferredBytes - resume.offset >= 4 * 1024 * 1024) await saveProgress();
+          }
+        },
+        ...(requestSignal.signal ? [{ signal: requestSignal.signal }] : [])
+      );
+      if (transferredBytes !== totalBytes) throw transferError('connection', 'Incomplete download.');
+      await saveProgress();
+      await outputFile.close();
+      return { transferredBytes, totalBytes };
+    }
+    const progressStream = new Transform({
+      transform(chunk, _encoding, callback) {
+        transferredBytes += chunk.length;
+        reportTransferProgress(onProgress, transferredBytes, totalBytes);
+        callback(null, chunk);
+      }
+    });
+    output = outputFile.createWriteStream({ start: offset });
     await pipeline(
       Readable.fromWeb(response.body),
+      source => limitedChunks(source, bytesPerSecond, requestSignal.signal),
       progressStream,
       output,
       ...(requestSignal.signal ? [{ signal: requestSignal.signal }] : [])
     );
     return { transferredBytes, totalBytes };
   } catch (error) {
+    if (response?.body && !response.body.locked) await response.body.cancel().catch(() => {});
     output?.destroy();
     if (outputFile) {
       let cleanupFailure = null;
+      if (saveProgress && error.kind !== 'changed' && error.kind !== 'local_write') {
+        await saveProgress().catch(failure => { cleanupFailure = failure; });
+      }
       try {
         await outputFile.close();
       } catch (closeError) {
         if (closeError?.code !== 'ERR_FILE_CLOSED') cleanupFailure = closeError;
       }
       try {
-        await fsPromises.rm(localPath, { force: true });
+        if (!resume) {
+          await fsPromises.rm(localPath, { force: true });
+        }
       } catch (removeError) {
         cleanupFailure = cleanupFailure || removeError;
       }
@@ -690,9 +879,14 @@ async function downloadServerFile({
         code: error.code
       });
     }
-    if (error?.kind === 'api' || error?.kind === 'authentication') throw error;
+    if (error?.kind === 'api' || error?.kind === 'authentication' || error?.kind === 'changed'
+        || error?.kind === 'local_write') throw error;
     throw transferRequestError(error, signal, requestSignal.timeoutSignal);
   }
+}
+
+function fileVersion(stat) {
+  return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
 }
 
 async function createFileObject(baseUrl, token, endpoint, directoryPath, name, timeoutMs) {
@@ -781,9 +975,8 @@ async function connectToServer(config) {
   if (health?.status !== 'ok') {
     throw connectionError('api', 'Сервер вернул некорректный health-ответ.');
   }
-  const info = validateServerInfoResponse(
-    await requestJson(baseUrl, config.token, '/api/server/info', config.timeoutMs)
-  );
+  const endpoint = config.overview ? '/api/server/info?overview=1' : '/api/server/info';
+  const info = validateServerInfoResponse(await requestJson(baseUrl, config.token, endpoint, config.timeoutMs));
   return { health, info, baseUrl };
 }
 
@@ -792,6 +985,12 @@ module.exports = {
   normalizeDirectoryPath,
   connectToServer,
   listServerDirectory,
+  searchServer,
+  cancelSearch,
+  fileVersion,
+  limitedChunks,
+  transferRequestError,
+  transferApiError,
   readFileText,
   saveFileText,
   readImagePreview,

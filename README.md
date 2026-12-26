@@ -1,6 +1,6 @@
 # ServerFileHub
 
-ServerFileHub — настольный файловый менеджер для работы с каталогами Ubuntu Server из Windows. Сервер использует Node.js и Express, клиент — Electron и обычные HTML, CSS и JavaScript.
+ServerFileHub — настольный файловый менеджер для работы из Windows с каталогами серверов Linux и Windows. Сервер использует Node.js и Express, клиент — Electron и обычные HTML, CSS и JavaScript.
 
 ## Состояние
 

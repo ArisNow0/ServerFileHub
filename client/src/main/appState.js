@@ -1,3 +1,5 @@
+const { validateServerInfoResponse } = require('./serverClient');
+
 const PAGE_FILES = Object.freeze({
   connection: 'serverfilehub_connection.html',
   files: 'serverfilehub_files.html',
@@ -15,24 +17,20 @@ const CONNECTION_STATUSES = new Set([
 const STATE_FIELDS = new Set([
   'connectionStatus',
   'currentPage',
+  'filesDirectory',
+  'rememberDirectory',
   'serverInfo',
   'serverUrl',
   'lastConnectionError'
 ]);
-const SERVER_INFO_FIELDS = [
-  'version',
-  'nodeVersion',
-  'platform',
-  'architecture',
-  'uptime',
-  'uptimeSeconds',
-  'rootDir'
-];
 
 function createAppState(onChange = () => {}) {
   let state = {
     connectionStatus: 'disconnected',
     currentPage: 'connection',
+    filesDirectory: '/',
+    locationPaths: {},
+    rememberDirectory: true,
     serverInfo: null,
     serverUrl: null,
     lastConnectionError: null,
@@ -42,7 +40,8 @@ function createAppState(onChange = () => {}) {
   function getSnapshot() {
     return {
       ...state,
-      serverInfo: state.serverInfo ? { ...state.serverInfo } : null
+      locationPaths: { ...state.locationPaths },
+      serverInfo: state.serverInfo ? structuredClone(state.serverInfo) : null
     };
   }
 
@@ -58,11 +57,25 @@ function createAppState(onChange = () => {}) {
       throw new TypeError('Invalid application page.');
     }
     const safePatch = { ...patch };
+    if (Object.hasOwn(safePatch, 'rememberDirectory') && typeof safePatch.rememberDirectory !== 'boolean') {
+      throw new TypeError('Invalid directory preference.');
+    }
+    if (Object.hasOwn(safePatch, 'filesDirectory') && typeof safePatch.filesDirectory !== 'string') {
+      throw new TypeError('Invalid file browser directory.');
+    }
+    if (safePatch.connectionStatus && safePatch.connectionStatus !== 'connected') {
+      safePatch.filesDirectory = '/';
+      safePatch.locationPaths = {};
+    }
+    if (safePatch.filesDirectory && state.serverInfo?.locations) {
+      const name = safePatch.filesDirectory.split('/')[1];
+      if (state.serverInfo.locations.some(item => item.name === name)) {
+        safePatch.locationPaths = { ...state.locationPaths, [name]: safePatch.filesDirectory };
+      }
+    }
     if (Object.hasOwn(safePatch, 'serverInfo')) {
       safePatch.serverInfo = safePatch.serverInfo && typeof safePatch.serverInfo === 'object'
-        ? Object.fromEntries(SERVER_INFO_FIELDS
-          .filter((field) => Object.hasOwn(safePatch.serverInfo, field))
-          .map((field) => [field, safePatch.serverInfo[field]]))
+        ? validateServerInfoResponse(safePatch.serverInfo)
         : null;
     }
     if (Object.hasOwn(safePatch, 'serverUrl')

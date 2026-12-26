@@ -15,7 +15,7 @@ async function waitFor(check) {
   assert.fail('Timed out waiting for drag preparation');
 }
 
-test('server pointer release moves the selection, blocks self-drops and asks before conflicts', async () => {
+test('file browser shortcuts, editor isolation, rename and pointer drops', async () => {
   const elements = new Map();
   const rows = new Map();
   const handles = new Map();
@@ -31,6 +31,8 @@ test('server pointer release moves the selection, blocks self-drops and asks bef
     return {
       dataset: {}, events: {}, style: { setProperty() {} }, classList: { add() {}, remove() {}, toggle() {} },
       addEventListener(type, fn) { this.events[type] = fn; },
+      focus() {}, setSelectionRange(start, end) { this.selection = [start, end]; },
+      querySelector: element, removeAttribute() {},
       setPointerCapture() {}, setAttribute() {}, replaceChildren() { this.child = null; }, contains() { return true; },
       closest() { return this; },
       append(child) {
@@ -68,9 +70,11 @@ test('server pointer release moves the selection, blocks self-drops and asks bef
     },
     serverFileHub: {
       onDragResult(fn) { this.dragResult = fn; },
+      getClipboardState: async () => ({ action: null, sourcePaths: [] }),
       onTransfersChanged(fn) { this.update = fn; },
       getTransfers: async () => [],
       listFiles: async directory => ({ path: directory, items: directory === '/' ? items : [] }),
+      inspectDirectory(directory) { return this.listFiles(directory); },
       moveFiles: async (paths, destination) => {
         moves.push([paths, destination]);
         return { results: paths.map(sourcePath => ({ sourcePath, success: true })) };
@@ -82,9 +86,79 @@ test('server pointer release moves the selection, blocks self-drops and asks bef
   vm.runInNewContext(source, { document, window, Element: Object, setTimeout, clearTimeout });
   await waitFor(() => rows.has('b.txt'));
   const browser = document.getElementById('file-browser');
+  const api = window.serverFileHub;
+  const staged = [];
+  const deleted = [];
+  let pastes = 0;
+  api.stageFiles = async (action, sourcePaths) => {
+    staged.push({ action, sourcePaths });
+    return { action, sourcePaths };
+  };
+  api.pasteFiles = async () => { pastes++; return { cancelled: true }; };
+  api.deleteFiles = async items => { deleted.push(...items); return { cancelled: true }; };
+  api.readTextFile = async () => ({ content: 'sample', writable: true });
+  const press = (key, target = document.body, modifiers = {}) => {
+    let prevented = false;
+    document.events.keydown({ key, target, ...modifiers, preventDefault() { prevented = true; } });
+    return prevented;
+  };
+  document.body.closest = () => null;
+  const ctrl = { ctrlKey: true };
+  for (const field of ['input', 'textarea', 'select', '[contenteditable="true"]']) {
+    const target = { closest: selector => selector.includes(field) ? target : null };
+    for (const key of ['a', 'c', 'x', 'v', 'r', 'F2', 'Delete', 'Backspace']) {
+      assert.equal(press(key, target, ctrl), false);
+      assert.equal(press(key, target), false);
+    }
+  }
+  assert.equal(press('a', document.body, ctrl), true);
+  press('c', document.body, ctrl);
+  assert.equal(staged[0].action, 'copy');
+  assert.equal(staged[0].sourcePaths.length, 3);
+  press('x', document.body, ctrl);
+  assert.equal(staged[1].action, 'move');
+  press('v', document.body, ctrl);
+  assert.equal(pastes, 1);
+  await new Promise(resolve => setImmediate(resolve));
+  press('Delete');
+  assert.equal(deleted.length, 3);
+  await new Promise(resolve => setImmediate(resolve));
+  press('Escape');
+  press('n', document.body, { ...ctrl, shiftKey: true });
+  assert.equal(document.getElementById('file-operation-title').textContent, 'New Folder');
+  press('Escape');
+  const selected = rows.get('a.txt');
+  selected.closest = selector => selector === '[data-action="select-file"]' ? selected : null;
+  document.events.contextmenu({ target: selected, preventDefault() {}, clientX: 20, clientY: 30 });
+  press('Enter');
+  const editor = document.getElementById('editor-content');
+  editor.closest = selector => selector.includes('textarea') ? editor : null;
+  await waitFor(() => editor.value === 'sample');
+  for (const key of ['a', 'c', 'x', 'v']) assert.equal(press(key, editor, ctrl), false);
+  assert.equal(staged.length, 2);
+  assert.equal(pastes, 1);
+  press('Escape', editor);
+  await waitFor(() => document.getElementById('file-preview-modal').hidden);
+  press('F2');
+  assert.equal(document.getElementById('file-operation-title').textContent, 'Rename');
+  press('Escape');
+  const renamed = [];
+  api.renameFile = async (file, name) => { renamed.push([file, name]); };
+  document.events.contextmenu({ target: rows.get('a.txt'), preventDefault() {}, clientX: 20, clientY: 30 });
+  const menuItem = { dataset: { action: 'context', command: 'Rename' } };
+  menuItem.closest = selector => selector === '[data-action]' ? menuItem : null;
+  document.events.click({ target: menuItem });
+  const input = document.getElementById('file-operation-name');
+  assert.equal(input.value, 'a.txt');
+  assert.deepEqual(input.selection, [1, 1]);
+  input.value = 'renamed.txt';
+  const save = { dataset: { action: 'submit-operation' } };
+  save.closest = selector => selector === '[data-action]' ? save : null;
+  document.events.click({ target: save });
+  await waitFor(() => document.getElementById('file-operation-modal').hidden);
+  assert.deepEqual(renamed, [['/a.txt', 'renamed.txt']]);
   const row = rows.get('a.txt');
   const handle = handles.get('/a.txt');
-  const api = window.serverFileHub;
   const job = { id: 'test', serverPath: '/a.txt', status: 'active', totalBytes: 100, transferredBytes: 50 };
   api.getTransfers = async () => [job];
   await api.dragResult('drag:export', { filePaths: ['/a.txt'], transferIds: [job.id] });
@@ -150,7 +224,7 @@ test('server pointer release moves the selection, blocks self-drops and asks bef
   await waitFor(() => copies.length === 1 && !browser.dataset.dropDisabled);
   assert.equal(copies[0][0][0], '/Archive/docs/b.txt');
   assert.equal(copies[0][1], '/Archive');
-  click(parent);
+  press('Backspace');
   await waitFor(() => browser.dataset.dropDirectory === '/Archive');
   click(table.child.child.child);
   await waitFor(() => browser.dataset.dropDirectory === '/');
@@ -168,11 +242,18 @@ test('preload accepts only trusted file drops and keeps local paths out of the e
   };
   const source = await fs.readFile(path.join(__dirname, '../src/preload/preload.js'), 'utf8');
   vm.runInNewContext(source, {
-    require: () => electron,
+    require: () => electron, setTimeout,
     window: { addEventListener: (name, fn) => { handlers[name] = fn; } }
   });
   const reports = [];
   api.onDragResult((channel, result) => reports.push([channel, result]));
+  const paste = { type: 'keydown', key: 'v', ctrlKey: true, target: { closest: () => null } };
+  handlers.keydown({ ...paste, isTrusted: false });
+  await assert.rejects(api.pasteFiles(), /Ctrl\+V/);
+  handlers.keydown({ ...paste, isTrusted: true });
+  await api.pasteFiles();
+  assert.deepEqual(calls.pop(), ['clipboard:paste']);
+  await assert.rejects(api.pasteFiles(), /Ctrl\+V/);
   const browser = { dataset: { dropDirectory: '/current' } };
   const folder = { dataset: { dropDirectory: '/current/archive' } };
   const event = {

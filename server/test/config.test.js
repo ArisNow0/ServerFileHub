@@ -61,3 +61,12 @@ test('validates upload size', () => {
   }
   assert.equal(config({ ROOT_DIR: directory, API_TOKEN: 'test-secret', MAX_UPLOAD_SIZE: '2048' }).maxUploadSize, 2048);
 });
+
+test('console is opt-in and requires a separate password and paired TLS paths', () => {
+  const env = { ROOT_DIR: directory, API_TOKEN: 'api-token-test' };
+  assert.equal(config(env).consolePassword, '');
+  assert.throws(() => config({ ...env, CONSOLE_PASSWORD: env.API_TOKEN }), ConfigError);
+  assert.throws(() => config({ ...env, CONSOLE_PASSWORD: 'short' }), ConfigError);
+  assert.throws(() => config({ ...env, TLS_KEY_FILE: 'key.pem' }), ConfigError);
+  assert.equal(config({ ...env, CONSOLE_PASSWORD: 'console-test-password' }).consolePassword, 'console-test-password');
+});

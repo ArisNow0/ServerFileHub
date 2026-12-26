@@ -3,4 +3,7 @@ packages:
   - client
 
 allowBuilds:
+  cpu-features: false
   electron: true
+  node-pty: false
+  ssh2: false

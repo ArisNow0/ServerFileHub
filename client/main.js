@@ -4,6 +4,8 @@ const { createMainWindow } = require('./src/main/window');
 const { registerIpc } = require('./src/main/ipc');
 const { createConnectionStore } = require('./src/main/connectionStore');
 const { createAppState } = require('./src/main/appState');
+const { createTransferSettings } = require('./src/main/transferSettings');
+const { createTransferJournal } = require('./src/main/transferJournal');
 
 let mainWindow = null;
 let ipcController = null;
@@ -19,12 +21,16 @@ const appState = createAppState((snapshot) => {
   }
 });
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  const transferSettings = await createTransferSettings(app.getPath('userData'));
+  const journal = await createTransferJournal(app.getPath('userData'), safeStorage);
   const connectionStore = createConnectionStore(app.getPath('userData'), safeStorage);
   ipcController = registerIpc(connectionStore, {
     appState,
     getMainWindow: () => mainWindow,
     dialog,
+    transferSettings,
+    journal,
     dragCacheRoot: path.join(app.getPath('userData'), 'drag-cache'),
     getDownloadsPath: () => app.getPath('downloads')
   });

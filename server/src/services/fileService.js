@@ -4,7 +4,7 @@ const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const { TextDecoder } = require('node:util');
 const { HttpError } = require('../lib/errors');
-const { resolveSafePath, PathAccessError } = require('../lib/fsGuard');
+const { resolveSafePath, PathAccessError, PRIVATE_FOLDER, isPrivateFile, protectAncestors } = require('../lib/fsGuard');
 
 const MAX_TEXT_FILE_BYTES = 1024 * 1024;
 const MAX_IMAGE_PREVIEW_BYTES = 8 * 1024 * 1024;
@@ -374,10 +374,13 @@ async function listDirectory(rootDir, input = '/') {
 
   const items = [];
   for (const entry of entries) {
+    if (entry.name.toLowerCase() === PRIVATE_FOLDER) continue;
+    if (isPrivateFile(path.join(target, entry.name))) continue;
     let entryStat;
     try {
       entryStat = await fs.lstat(path.join(target, entry.name));
     } catch (error) {
+      if (['EACCES', 'EPERM', 'ENOENT'].includes(error.code)) continue;
       throw mapFsError(error, 'Не удалось прочитать файловый объект.');
     }
     const info = itemInfo(entry.name, entryStat);
@@ -455,12 +458,41 @@ function validateNewName(newName) {
   return newName;
 }
 
+const reservedDestinations = new Set();
+
+async function ensureDestinationFree(destination) {
+  try {
+    await fs.lstat(destination);
+    throw new HttpError(409, 'Объект назначения уже существует.');
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw mapFsError(error);
+  }
+}
+
+async function withDestination(destination, operation, overwrite = false) {
+  const key = process.platform === 'win32' ? destination.toLowerCase() : destination;
+  if (reservedDestinations.has(key)) throw new HttpError(409, 'Объект назначения занят.');
+  reservedDestinations.add(key);
+  try {
+    if (overwrite) {
+      const existing = await fs.lstat(destination);
+      if (!existing.isFile()) throw new HttpError(409, 'Заменять можно только обычные файлы.');
+    } else {
+      await ensureDestinationFree(destination);
+    }
+    return await operation();
+  } finally {
+    reservedDestinations.delete(key);
+  }
+}
+
 async function renameObject(rootDir, input, newName) {
   const name = validateNewName(newName);
   const { target, stat } = await lstatSafe(rootDir, input, { allowMissing: false, allowRoot: false });
 
   const destination = path.join(path.dirname(target), name);
   try {
+    if (stat.isDirectory()) protectAncestors(target);
     resolveSafePath(rootDir, destination, { allowMissing: true, allowRoot: false });
   } catch (error) {
     if (error instanceof PathAccessError) throw new HttpError(403, error.message);
@@ -468,20 +500,14 @@ async function renameObject(rootDir, input, newName) {
   }
 
   try {
-    await fs.lstat(destination);
-    throw new HttpError(409, 'Объект назначения уже существует.');
-  } catch (error) {
-    if (error instanceof HttpError) throw error;
-    if (error.code !== 'ENOENT') throw mapFsError(error);
-  }
-
-  try {
-    if (stat.isFile()) {
-      await fs.link(target, destination);
-      await fs.unlink(target);
-    } else {
-      await fs.rename(target, destination);
-    }
+    await withDestination(destination, async () => {
+      if (stat.isFile() && process.platform !== 'win32') {
+        await fs.link(target, destination);
+        await fs.unlink(target);
+      } else {
+        await fs.rename(target, destination);
+      }
+    });
   } catch (error) {
     throw mapFsError(error);
   }
@@ -517,6 +543,7 @@ async function deleteObject(rootDir, input, recursive = false) {
 
   let entries;
   try {
+    protectAncestors(target);
     entries = await fs.readdir(target);
   } catch (error) {
     throw mapFsError(error);
@@ -541,6 +568,9 @@ async function deleteObject(rootDir, input, recursive = false) {
 }
 
 module.exports = {
+  openRegularFile,
+  itemInfo,
+  mapFsError,
   normalizeApiPath,
   displayPath,
   listDirectory,
@@ -548,6 +578,8 @@ module.exports = {
   createDirectory,
   createFile,
   renameObject,
+  ensureDestinationFree,
+  withDestination,
   deleteObject,
   readTextFile,
   writeTextFile,

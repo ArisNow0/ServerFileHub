@@ -52,10 +52,12 @@ function createHarness(t, connectServer, options = {}) {
     previewImage: options.previewImage,
     confirmDelete: options.confirmDelete,
     clipboardWriteText: options.clipboardWriteText,
+    windowsClipboard: options.windowsClipboard || null,
     dialog: options.dialog,
     getDownloadsPath: options.getDownloadsPath,
     dragCacheRoot: options.dragCacheRoot,
     transferFileSystem: options.transferFileSystem,
+    transferSettings: options.transferSettings,
     healthCheckIntervalMs: options.healthCheckIntervalMs,
     logger: options.logger || { error() {} }
   });
@@ -145,9 +147,10 @@ test('IPC connects only after health and auth checks, navigates in one window, a
 test('Server Overview refresh coalesces requests and publishes only safe server info', async (t) => {
   let connectCalls = 0;
   let resolveRefresh;
-  const harness = createHarness(t, async ({ url }) => {
+  const harness = createHarness(t, async ({ url, overview }) => {
     connectCalls += 1;
     if (connectCalls === 1) return successfulConnection(url);
+    assert.equal(overview, true);
     return new Promise((resolve) => {
       resolveRefresh = () => resolve({
         ...successfulConnection(url),
@@ -156,6 +159,7 @@ test('Server Overview refresh coalesces requests and publishes only safe server 
           platform: 'linux',
           architecture: 'x64',
           uptimeSeconds: 3600,
+          overview: { cpuPercent: 20, loadAverage: [1, 2, 3], token: 'must-not-leak' },
           apiToken: 'must-not-leak'
         }
       });
@@ -179,6 +183,9 @@ test('Server Overview refresh coalesces requests and publishes only safe server 
   assert.deepEqual(firstInfo, secondInfo);
   assert.equal(firstInfo.version, '1.0.1');
   assert.equal(firstInfo.uptimeSeconds, 3600);
+  assert.deepEqual(firstInfo.overview, { cpuPercent: 20, loadAverage: [1, 2, 3] });
+  firstInfo.overview.loadAverage[0] = 99;
+  assert.equal(harness.appState.getSnapshot().serverInfo.overview.loadAverage[0], 1);
   assert.equal(Object.hasOwn(firstInfo, 'apiToken'), false);
   assert.equal(Object.hasOwn(harness.appState.getSnapshot().serverInfo, 'apiToken'), false);
 });
@@ -308,6 +315,43 @@ test('file listing IPC requires an active connection, validates paths and keeps 
   assert.equal(result.items[0].name, 'hello.txt');
   assert.doesNotMatch(JSON.stringify(result), /private-file-token/);
   assert.doesNotMatch(JSON.stringify(logs), /private-file-token/);
+});
+
+test('tab navigation retains the last opened directory without remembering conflict checks or other servers', async (t) => {
+  const harness = createHarness(t, async ({ url }) => successfulConnection(url), {
+    listServerDirectory: async ({ directoryPath }) => ({ path: directoryPath, items: [] })
+  });
+  const connect = url => harness.invoke('connection:connect', { url, token: 'token' });
+  await connect('http://127.0.0.1:3000');
+  await harness.invoke('app:navigate', 'files');
+  await harness.invoke('files:list', '/folder/child');
+  await harness.invoke('files:list', '/destination', false);
+  await harness.invoke('app:navigate', 'transfers');
+  await harness.invoke('app:navigate', 'overview');
+  const restored = await harness.invoke('app:navigate', 'files');
+  assert.equal(restored.filesDirectory, '/folder/child');
+  assert.equal(restored.rememberDirectory, true);
+  await assert.rejects(harness.invoke('app:remember-directory', 'false'));
+  assert.equal((await harness.invoke('app:remember-directory', false)).rememberDirectory, false);
+  await connect('http://127.0.0.1:3001');
+  assert.equal((await harness.invoke('app:get-state')).filesDirectory, '/');
+});
+
+test('Each configured location remembers a separate directory until disconnect', async t => {
+  const harness = createHarness(t, async ({ url }) => {
+    const result = successfulConnection(url);
+    result.info.locations = [{ name: 'Data', disk: false }, { name: 'Backup', disk: true }];
+    return result;
+  }, { listServerDirectory: async ({ directoryPath }) => ({ path: directoryPath, items: [] }) });
+  await harness.invoke('connection:connect', { url: 'http://127.0.0.1:3000', token: 'token' });
+  await harness.invoke('files:list', '/Data/Games');
+  await harness.invoke('files:list', '/Backup/Photos');
+  await harness.invoke('files:list', '/Data', false);
+  await harness.invoke('app:navigate', 'transfers');
+  const snapshot = await harness.invoke('app:navigate', 'files');
+  assert.deepEqual(snapshot.locationPaths, { Data: '/Data/Games', Backup: '/Backup/Photos' });
+  await harness.invoke('connection:disconnect');
+  assert.deepEqual(harness.appState.getSnapshot().locationPaths, {});
 });
 
 test('file listing IPC rejects results after the active connection changes', async (t) => {
@@ -655,6 +699,112 @@ test('copy and move IPC report item failures, prevent descendant destinations an
   assert.match(moved.results[1].message, /Not attempted/);
   assert.equal(moveCalls.length, 1);
   assert.equal(harness.appState.getSnapshot().connectionStatus, 'connection_error');
+});
+
+test('server clipboard survives tabs and failures, keeps only unprocessed cut items and resets on reconnect', async (t) => {
+  const calls = [];
+  let conflicts = [];
+  let response = 0;
+  const operation = action => async ({ sourcePath, destinationDirectory }) => {
+    calls.push([action, sourcePath, destinationDirectory]);
+    return { destination: destinationDirectory + sourcePath };
+  };
+  const harness = createHarness(t, async ({ url }) => successfulConnection(url), {
+    copyFile: operation('copy'), moveFile: operation('move'),
+    listServerDirectory: async directory => ({ path: directory.directoryPath, items: conflicts }),
+    dialog: { showMessageBox: async () => ({ response }) }
+  });
+  const { invoke } = harness;
+  const connect = () => invoke('connection:connect', { url: 'http://localhost:3000', token: 'private' });
+  await connect();
+  await invoke('app:navigate', 'files');
+  const sourcePaths = ['/file.txt', '/folder'];
+  await assert.rejects(invoke('clipboard:stage', { action: 'copy', sourcePaths: ['/../outside'] }));
+  await assert.rejects(invoke('clipboard:stage', { action: 'copy', sourcePaths, localPath: 'C:\\secret' }));
+  await invoke('clipboard:stage', { action: 'copy', sourcePaths });
+  await invoke('app:navigate', 'overview');
+  await invoke('app:navigate', 'files');
+  await invoke('files:list', '/archive');
+  await invoke('clipboard:paste');
+  assert.deepEqual(calls, [['copy', '/file.txt', '/archive'], ['copy', '/folder', '/archive']]);
+  assert.deepEqual(await invoke('clipboard:state'), { action: 'copy', sourcePaths });
+  await invoke('files:list', '/');
+  await invoke('clipboard:stage', { action: 'move', sourcePaths });
+  await invoke('files:list', '/folder/sub');
+  await assert.rejects(invoke('clipboard:paste'), /descendants/);
+  await invoke('files:list', '/archive');
+  conflicts = [{ name: 'file.txt' }];
+  assert.equal((await invoke('clipboard:paste')).cancelled, true);
+  assert.deepEqual((await invoke('clipboard:state')).sourcePaths, sourcePaths);
+  response = 1;
+  await invoke('clipboard:paste');
+  assert.deepEqual(calls.at(-1), ['move', '/folder', '/archive']);
+  assert.deepEqual((await invoke('clipboard:state')).sourcePaths, ['/file.txt']);
+  conflicts = [];
+  await invoke('clipboard:paste');
+  assert.equal((await invoke('clipboard:state')).action, null);
+  await invoke('clipboard:stage', { action: 'copy', sourcePaths: ['/archive/item'] });
+  await connect();
+  assert.equal((await invoke('clipboard:state')).action, null);
+});
+
+test('settings IPC only accepts a native-selected directory and enforces upload limits on drop and paste', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sfh-settings-ipc-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const file = path.join(root, 'test.bin');
+  await fs.writeFile(file, 'data');
+  const transferSettings = await require('../src/main/transferSettings').createTransferSettings(root);
+  const harness = createHarness(t, async ({ url }) => successfulConnection(url), {
+    transferSettings, getDownloadsPath: () => root,
+    windowsClipboard: { hasFiles: () => true, readFiles: () => [file] },
+    dialog: { showOpenDialog: async () => ({ filePaths: [root] }) },
+    listServerDirectory: async () => ({ items: [] }),
+    uploadTransfer: async () => assert.fail('Oversized file must not be uploaded')
+  });
+  const { invoke } = harness;
+  await assert.rejects(invoke('settings:save', { directoryAction: 'choose' }));
+  await assert.rejects(invoke('settings:save', { directoryAction: 'keep', downloadDirectory: root }));
+  assert.equal(await invoke('settings:choose-directory'), root);
+  await invoke('settings:save', { directoryAction: 'choose', maxUploadBytes: 3 });
+  assert.equal((await invoke('settings:get')).downloadDirectory, root);
+  await invoke('connection:connect', { url: 'http://localhost:3000', token: 'private' });
+  await invoke('app:navigate', 'files');
+  await invoke('drag:drop', { localPaths: [file], directoryPath: '/' });
+  await invoke('clipboard:paste');
+  const jobs = await invoke('transfers:get');
+  assert.equal(jobs.length, 2);
+  assert.ok(jobs.every(job => job.status === 'failed' && job.error.includes('3 bytes')));
+  await invoke('settings:save', { directoryAction: 'reset' });
+  assert.equal((await invoke('settings:get')).downloadDirectory, null);
+});
+
+test('Windows file paste uploads only verified clipboard files and preserves originals', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sfh-clipboard-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const files = [path.join(root, 'one.txt'), path.join(root, 'two.txt')];
+  for (const file of files) await fs.writeFile(file, 'original');
+  let sequence = 10;
+  const uploads = [];
+  const harness = createHarness(t, async ({ url }) => successfulConnection(url), {
+    windowsClipboard: { sequence: () => sequence, hasFiles: () => true, readFiles: () => files },
+    listServerDirectory: async () => ({ items: [] }),
+    uploadTransfer: async ({ localPath, directoryPath }) => uploads.push([localPath, directoryPath])
+  });
+  const { invoke } = harness;
+  await invoke('connection:connect', { url: 'http://localhost:3000', token: 'private' });
+  await invoke('app:navigate', 'files');
+  await invoke('clipboard:stage', { action: 'copy', sourcePaths: ['/remote.txt'] });
+  assert.equal((await invoke('clipboard:state')).action, 'copy');
+  sequence++;
+  assert.deepEqual(await invoke('clipboard:state'), { action: 'upload', sourcePaths: [] });
+  await invoke('files:list', '/incoming');
+  const result = await invoke('clipboard:paste');
+  assert.equal(result.transferIds.length, 2);
+  assert.deepEqual(uploads, files.map(file => [file, '/incoming']));
+  for (const file of files) assert.equal(await fs.readFile(file, 'utf8'), 'original');
+  assert.doesNotMatch(JSON.stringify(result), /private|sfh-clipboard/);
+  files.push(root);
+  await assert.rejects(invoke('clipboard:paste'), /regular files/);
 });
 
 test('Copy Path uses the Main-owned clipboard after validating the server path', async (t) => {

@@ -149,7 +149,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
   </style>
 </head>
 <body class="bg-dark-surface text-dark-on-surface font-body antialiased">
-  <div class="min-h-[1024px] flex flex-col bg-dark-surface" data-stitch-vh="min-h-[1024px]===min-h-screen">
+  <div class="h-screen flex flex-col bg-dark-surface">
     <div class="flex-1 flex min-h-0">
       <!-- Left Sidebar (Shared Shell) -->
       <aside class="w-60 shrink-0 bg-dark-surface-container-low border-r border-dark-outline-variant p-gutter-md flex flex-col justify-between">
@@ -189,6 +189,10 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
               <span class="material-symbols-outlined text-[18px]">monitoring</span>
               <span data-design-text-token="label-lg">Server Overview</span>
             </a>
+            <button type="button" data-action="console" class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-md text-dark-on-surface-variant font-label text-label-lg transition-colors duration-state-change hover:bg-dark-surface-container hover:text-dark-on-surface">
+              <span class="material-symbols-outlined text-[18px]">terminal</span>
+              <span data-design-text-token="label-lg">Console</span>
+            </button>
 
             <div class="my-gutter-xs border-t border-dark-outline-variant"></div>
 
@@ -210,17 +214,17 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
         </div>
 
         <div class="pt-gutter-md border-t border-dark-outline-variant">
-          <div class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-md text-dark-on-surface-variant font-label text-label-lg">
+          <button type="button" data-action="settings" class="w-full flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-md text-dark-on-surface-variant font-label text-label-lg hover:bg-dark-surface-container hover:text-dark-on-surface">
             <span class="material-symbols-outlined text-[18px]">settings</span>
             <span data-design-text-token="label-lg">Settings</span>
-          </div>
+          </button>
         </div>
       </aside>
 
       <!-- Main Transfers Workspace -->
       <main class="flex-1 flex flex-col min-w-0 bg-dark-surface">
         <!-- Top Bar -->
-        <div class="h-14 px-gutter-xl border-b border-dark-outline-variant flex items-center justify-between gap-gutter-lg shrink-0">
+        <div class="py-3 px-gutter-xl border-b border-dark-outline-variant flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div class="flex items-center gap-gutter-lg">
             <h1 data-design-text-token="headline-md" class="font-headline text-headline-md text-dark-on-surface">Transfers</h1>
             <div class="inline-flex rounded-md bg-dark-surface-container border border-dark-outline-variant p-0.5">
@@ -232,9 +236,17 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
             </div>
           </div>
 
+          <div class="flex gap-2 items-center">
+          <select id="transfer-direction" aria-label="Transfer direction" class="rounded-md bg-dark-surface-container border border-dark-outline-variant text-dark-on-surface px-2 py-1">
+            <option value="all">All directions</option>
+            <option value="upload">Upload</option>
+            <option value="download">Download</option>
+          </select>
           <button type="button" data-action="clear-completed" class="px-gutter-md py-gutter-xs rounded-md bg-dark-surface-container border border-dark-outline-variant text-dark-on-surface font-label text-label-sm hover:bg-dark-surface-container-high">
             <span data-design-text-token="label-sm">Clear Completed</span>
           </button>
+          <button type="button" data-action="clear-history" class="px-3 py-1 rounded-md border border-dark-outline-variant hover:bg-dark-surface-container-high">Clear history</button>
+          </div>
         </div>
 
         <!-- Transfers List -->
@@ -244,7 +256,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
 
         <footer class="h-8 px-gutter-xl border-t border-dark-outline-variant bg-dark-surface-container-low flex items-center justify-between text-dark-on-surface-variant">
           <span id="transfer-summary" data-design-text-token="body-sm" class="font-body text-body-sm tabular-nums">No active transfers</span>
-          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm">Streamed HTTPS transfers</span>
+          <progress id="overall-progress" aria-label="Overall progress" max="100" class="w-48 h-2 accent-blue-500"></progress>
         </footer>
       </main>
     </div>

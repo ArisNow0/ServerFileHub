@@ -1,5 +1,28 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const PRIVATE_FOLDER = '.server-file-hub-sessions';
+const privateFiles = new Set();
+
+function fileKey(file) {
+  const absolute = path.resolve(file);
+  return process.platform === 'win32' ? absolute.toLowerCase() : absolute;
+}
+
+function protectFile(file) {
+  if (!file) return;
+  privateFiles.add(fileKey(file));
+  if (fs.existsSync(file)) privateFiles.add(fileKey(fs.realpathSync.native(file)));
+}
+
+function isPrivateFile(file) {
+  return privateFiles.has(fileKey(file));
+}
+
+function protectAncestors(directory) {
+  for (const file of privateFiles) {
+    if (isInside(directory, file)) throw new PathAccessError('Каталог содержит настройки сервера.');
+  }
+}
 
 class PathAccessError extends Error {
   constructor(message = 'Путь находится вне рабочей директории.') {
@@ -58,8 +81,10 @@ function resolveSafePath(rootDir, input, options = {}) {
   if (relative === '' && options.allowRoot === false) {
     throw new PathAccessError('Операции над самой рабочей директорией запрещены.');
   }
+  if (isPrivateFile(candidate)) throw new PathAccessError();
 
   for (const component of relative.split(path.sep).filter(Boolean)) {
+    if (component.toLowerCase() === PRIVATE_FOLDER) throw new PathAccessError();
     current = path.join(current, component);
     let stat;
     try {
@@ -70,6 +95,7 @@ function resolveSafePath(rootDir, input, options = {}) {
     }
 
     if (stat.isSymbolicLink()) {
+      if (options.noSymlinks) throw new PathAccessError();
       let realComponent;
       try {
         realComponent = fs.realpathSync.native(current);
@@ -77,7 +103,9 @@ function resolveSafePath(rootDir, input, options = {}) {
         if (error.code === 'ENOENT') throw new PathAccessError('Символическая ссылка ведёт за пределы рабочей директории.');
         throw error;
       }
-      if (!isInside(rootReal, realComponent)) throw new PathAccessError();
+      if (!isInside(rootReal, realComponent) || isPrivateFile(realComponent)) throw new PathAccessError();
+      if (path.relative(rootReal, realComponent).split(path.sep)
+        .some(name => name.toLowerCase() === PRIVATE_FOLDER)) throw new PathAccessError();
     }
   }
 
@@ -114,6 +142,10 @@ function createFsGuard(rootDir) {
 }
 
 module.exports = {
+  PRIVATE_FOLDER,
+  protectFile,
+  protectAncestors,
+  isPrivateFile,
   PathAccessError,
   resolveSafePath,
   isPathInsideRoot,

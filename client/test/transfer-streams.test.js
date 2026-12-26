@@ -45,6 +45,27 @@ async function createSparseFile(filePath, size) {
   }
 }
 
+test('stream limits throttle upload and download payloads and allow explicit replacement', async t => {
+  const { root, baseUrl, token } = await createTestServer(t);
+  const local = await fs.mkdtemp(path.join(os.tmpdir(), 'sfh-rate-'));
+  t.after(() => fs.rm(local, { recursive: true, force: true }));
+  const localPath = path.join(local, 'data.bin');
+  const bytesPerSecond = 64 * 1024;
+  await fs.writeFile(localPath, Buffer.alloc(bytesPerSecond / 2, 1));
+  const upload = { baseUrl, token, localPath, directoryPath: '/' };
+  await assert.rejects(uploadServerFile({ ...upload, maxUploadBytes: 1 }), error => error.kind === 'size_limit');
+  const start = performance.now();
+  await uploadServerFile({ ...upload, bytesPerSecond });
+  assert.ok(performance.now() - start >= 470);
+  const downloadStart = performance.now();
+  await downloadServerFile({ baseUrl, token, filePath: '/data.bin', localPath: path.join(local, 'result'), bytesPerSecond });
+  assert.ok(performance.now() - downloadStart >= 470);
+  await fs.writeFile(localPath, 'replacement');
+  await assert.rejects(uploadServerFile(upload), error => error.status === 409);
+  await uploadServerFile({ ...upload, overwrite: true });
+  assert.equal(await fs.readFile(path.join(root, 'data.bin'), 'utf8'), 'replacement');
+});
+
 test('download preserves arbitrary binary content and Unicode names across formats', async (t) => {
   const { root, baseUrl, token } = await createTestServer(t);
   const destination = await fs.mkdtemp(path.join(os.tmpdir(), 'sfh-formats-'));

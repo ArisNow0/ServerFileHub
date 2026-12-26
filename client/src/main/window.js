@@ -41,6 +41,11 @@ function createMainWindow(appState) {
     }
   });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  window.webContents.on('before-input-event', (_event, input) => {
+    const refresh = input.control && !input.shift && !input.alt && !input.meta
+      && input.key.toLowerCase() === 'r' && appState.getSnapshot().currentPage === 'files';
+    window.webContents.setIgnoreMenuShortcuts(refresh);
+  });
   window.webContents.on('will-navigate', (event, url) => {
     if (!isAllowedPageUrl(url)) event.preventDefault();
     else if (pageFromUrl(url) !== 'connection' && appState.getSnapshot().connectionStatus !== 'connected') {

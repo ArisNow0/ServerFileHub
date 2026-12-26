@@ -116,8 +116,17 @@ test('the root label uses the server folder or drive without changing the API pa
   }
 });
 
-test('rename selects the name before the final extension and keeps dotfiles and folders intact', () => {
-  for (const [name, selected] of [
+test('disk breadcrumbs show drive letters while preserving the virtual path', () => {
+  const info = { platform: 'win32', rootDir: 'C:/', locations: [{ name: 'C', disk: true }] };
+  assert.deepEqual(model.breadcrumbs('/C/Users', info), [
+    { name: 'Locations', path: '/' },
+    { name: 'C:', path: '/C' },
+    { name: 'Users', path: '/C/Users' }
+  ]);
+});
+
+test('rename places the caret before the final extension or at the end of the name', () => {
+  for (const [name, prefix] of [
     ['photo.png', 'photo'],
     ['отчёт.txt', 'отчёт'],
     ['backup.tar.gz', 'backup.tar'],
@@ -125,9 +134,9 @@ test('rename selects the name before the final extension and keeps dotfiles and 
     ['README', 'README'],
     ['filename.', 'filename.']
   ]) {
-    assert.equal(name.slice(0, model.renameSelectionEnd({ type: 'file', name })), selected);
+    assert.equal(model.renameCaretPosition({ type: 'file', name }), prefix.length);
   }
-  assert.equal(model.renameSelectionEnd({ type: 'directory', name: 'folder.1' }), 8);
+  assert.equal(model.renameCaretPosition({ type: 'directory', name: 'folder.1' }), 8);
 });
 
 test('search is case-insensitive and sorting works locally for all columns', () => {

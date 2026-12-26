@@ -195,6 +195,10 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
               <span class="material-symbols-outlined text-[18px]">monitoring</span>
               <span data-design-text-token="label-lg">Server Overview</span>
             </a>
+            <button type="button" data-action="console" class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-md text-dark-on-surface-variant font-label text-label-lg transition-colors duration-state-change hover:bg-dark-surface-container hover:text-dark-on-surface">
+              <span class="material-symbols-outlined text-[18px]">terminal</span>
+              <span data-design-text-token="label-lg">Console</span>
+            </button>
 
             <div class="my-gutter-xs border-t border-dark-outline-variant"></div>
 
@@ -226,6 +230,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
 
       <!-- Workspace Area -->
       <main class="flex-1 flex flex-col min-w-0 bg-dark-surface">
+        <nav id="location-tabs" aria-label="Server locations" hidden></nav>
         <!-- Top Toolbar -->
         <div class="h-14 px-gutter-xl border-b border-dark-outline-variant flex items-center justify-between gap-gutter-lg shrink-0">
           <!-- Breadcrumbs -->
@@ -239,6 +244,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
               <input id="file-search" type="search" placeholder="Search files..." class="w-full pl-9 pr-gutter-md py-gutter-xs rounded-md bg-dark-surface-container border border-dark-outline-variant text-dark-on-surface font-body text-body-sm placeholder:text-dark-outline focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none">
             </label>
 
+            <button type="button" data-action="global-search" class="preview-tool-button" title="Search all folders">Global Search</button>
             <button type="button" data-action="refresh" aria-label="Refresh directory" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" class="inline-flex items-center justify-center w-8 h-8 rounded-md bg-dark-surface-container border border-dark-outline-variant text-dark-on-surface-variant transition-colors duration-state-change hover:bg-dark-surface-container-high hover:text-dark-on-surface">
               <span class="material-symbols-outlined text-[18px]">refresh</span>
             </button>
@@ -325,6 +331,18 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
             <button type="button" data-action="context" data-command="Copy" class="w-full px-gutter-md py-gutter-sm text-left flex items-center gap-gutter-sm text-dark-on-surface font-body text-body-sm hover:bg-dark-surface-container-highest">
               <span class="material-symbols-outlined text-[16px] text-dark-on-surface-variant">file_copy</span>
               <span data-design-text-token="body-sm">Copy</span>
+            </button>
+            <button type="button" data-action="context" data-command="Cut" class="w-full px-gutter-md py-gutter-sm text-left flex items-center gap-gutter-sm text-dark-on-surface font-body text-body-sm hover:bg-dark-surface-container-highest">
+              <span class="material-symbols-outlined text-[16px]">content_cut</span>
+              <span>Cut</span>
+            </button>
+            <button type="button" data-action="context" data-command="Paste" class="w-full px-gutter-md py-gutter-sm text-left flex items-center gap-gutter-sm text-dark-on-surface font-body text-body-sm hover:bg-dark-surface-container-highest">
+              <span class="material-symbols-outlined text-[16px]">content_paste</span>
+              <span>Paste</span>
+            </button>
+            <button type="button" data-action="context" data-command="Paste to Windows" class="w-full px-gutter-md py-gutter-sm text-left flex items-center gap-gutter-sm text-dark-on-surface font-body text-body-sm hover:bg-dark-surface-container-highest">
+              <span class="material-symbols-outlined text-[16px]">desktop_windows</span>
+              <span>Paste to Windows…</span>
             </button>
             <div class="my-gutter-xs border-t border-dark-outline-variant"></div>
             <button type="button" data-action="context" data-command="Delete" class="w-full px-gutter-md py-gutter-sm text-left flex items-center gap-gutter-sm text-danger font-body text-body-sm hover:bg-dark-surface-container-highest">
@@ -423,6 +441,31 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
   </div>
 
   <!-- File Operation Modal -->
+  <dialog id="global-search" class="m-auto w-[920px] max-w-[95vw] rounded-lg border border-dark-outline-variant bg-dark-surface-container p-5 text-dark-on-surface backdrop:bg-black/60">
+    <form class="flex flex-col gap-3">
+      <div class="flex items-center gap-2">
+        <input type="search" name="q" maxlength="255" placeholder="Search by name" aria-label="Search by name" class="flex-1">
+        <button type="submit" class="preview-tool-button">Search</button>
+        <button type="button" id="search-cancel" class="preview-tool-button" disabled>Cancel Search</button>
+        <button type="button" id="search-close" class="preview-tool-button">Close</button>
+      </div>
+      <div class="flex gap-2 flex-wrap">
+        <label>Folder <input name="path" value="/" required></label>
+        <label>Type <select name="type"><option value="all">All</option><option value="file">Files</option><option value="directory">Folders</option></select></label>
+        <label>Extension <input name="extension" maxlength="64" placeholder=".json"></label>
+        <label>Min bytes <input name="minSize" type="number" min="0"></label>
+        <label>Max bytes <input name="maxSize" type="number" min="0"></label>
+        <label>Modified from <input name="after" type="date"></label>
+        <label>To <input name="before" type="date"></label>
+      </div>
+      <div class="flex justify-between items-center">
+        <output id="search-status" role="status"></output>
+        <label>Sort <select id="search-sort"><option value="name">Name</option><option value="type">Type</option><option value="size">Size</option><option value="modifiedAt">Modified</option></select></label>
+      </div>
+    </form>
+    <div id="search-results" class="overflow-auto max-h-[48vh] mt-3"></div>
+    <button type="button" id="search-more" class="preview-tool-button mt-3" hidden>Load More</button>
+  </dialog>
   <div id="file-operation-modal" hidden class="fixed inset-0 z-50 bg-dark-surface-container-lowest/70 flex items-center justify-center p-gutter-lg">
     <div class="w-96 p-gutter-xl rounded-lg bg-dark-surface-container-high border border-dark-outline-variant shadow-2xl flex flex-col gap-gutter-lg">
       <div class="flex items-center justify-between">

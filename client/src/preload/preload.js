@@ -2,6 +2,21 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 // File paths stay in the isolated preload context. Only trusted OS drops may supply them.
 let dragListener;
+let pasteRequested = false;
+
+// A page script cannot read and upload Windows clipboard files on its own.
+function allowPaste(event) {
+  if (!event.isTrusted || event.defaultPrevented) return;
+  const keyboard = event.type === 'keydown' && event.ctrlKey && !event.altKey && !event.shiftKey
+    && !event.metaKey && event.key.toLowerCase() === 'v' && !event.repeat
+    && !event.target.closest('input, textarea, select, [contenteditable], dialog');
+  const menu = event.type === 'click' && event.target.closest('#context-menu [data-command="Paste"]');
+  if (!keyboard && !menu) return;
+  pasteRequested = true;
+  setTimeout(() => { pasteRequested = false; }, 0);
+}
+window.addEventListener('keydown', allowPaste, true);
+window.addEventListener('click', allowPaste, true);
 function reportDrag(channel, operation) {
   operation.then(
     result => dragListener?.(channel, result),
@@ -18,7 +33,8 @@ window.addEventListener('drop', event => {
   if (!files?.length) return;
   event.preventDefault();
   if (!event.isTrusted || !dragListener) return;
-  const browser = event.target.closest('#file-browser');
+  const browser = event.target.closest('#file-browser')
+    || (event.target.closest('#location-tabs') && document.getElementById('file-browser'));
   if (!browser || browser.dataset.dropDisabled) return;
   const target = event.target.closest('[data-drop-directory]');
   if (!target) return;
@@ -63,8 +79,14 @@ contextBridge.exposeInMainWorld('serverFileHub', {
   getAppState() {
     return ipcRenderer.invoke('app:get-state');
   },
+  setRememberDirectory(enabled) {
+    return ipcRenderer.invoke('app:remember-directory', enabled);
+  },
   navigate(page) {
     return ipcRenderer.invoke('app:navigate', page);
+  },
+  openConsole() {
+    return ipcRenderer.invoke('console:open');
   },
   onAppStateChanged(callback) {
     if (typeof callback !== 'function') throw new TypeError('A state change callback is required.');
@@ -98,6 +120,15 @@ contextBridge.exposeInMainWorld('serverFileHub', {
   },
   listFiles(directoryPath) {
     return ipcRenderer.invoke('files:list', directoryPath);
+  },
+  searchFiles(query) {
+    return ipcRenderer.invoke('files:search', query);
+  },
+  cancelSearch() {
+    return ipcRenderer.invoke('files:cancel-search');
+  },
+  inspectDirectory(directoryPath) {
+    return ipcRenderer.invoke('files:list', directoryPath, false);
   },
   readTextFile(filePath) {
     return ipcRenderer.invoke('files:read-text', { filePath });
@@ -140,6 +171,20 @@ contextBridge.exposeInMainWorld('serverFileHub', {
   copyFilePath(filePath) {
     return ipcRenderer.invoke('files:copy-path', filePath);
   },
+  getClipboardState() {
+    return ipcRenderer.invoke('clipboard:state');
+  },
+  stageFiles(action, sourcePaths) {
+    return ipcRenderer.invoke('clipboard:stage', { action, sourcePaths });
+  },
+  pasteFiles() {
+    if (!pasteRequested) return Promise.reject(new Error('Use Ctrl+V or the Paste menu item.'));
+    pasteRequested = false;
+    return ipcRenderer.invoke('clipboard:paste');
+  },
+  downloadClipboardFiles() {
+    return ipcRenderer.invoke('clipboard:download');
+  },
   startUpload(directoryPath) {
     return ipcRenderer.invoke('transfers:start-upload', { directoryPath });
   },
@@ -148,6 +193,24 @@ contextBridge.exposeInMainWorld('serverFileHub', {
   },
   getTransfers() {
     return ipcRenderer.invoke('transfers:get');
+  },
+  getTransferSettings() {
+    return ipcRenderer.invoke('settings:get');
+  },
+  chooseDownloadDirectory() {
+    return ipcRenderer.invoke('settings:choose-directory');
+  },
+  saveTransferSettings(settings) {
+    return ipcRenderer.invoke('settings:save', settings);
+  },
+  retryTransfer(id) {
+    return ipcRenderer.invoke('transfers:retry', id);
+  },
+  resumeTransfer(id) {
+    return ipcRenderer.invoke('transfers:resume', id);
+  },
+  clearTransferHistory(id) {
+    return ipcRenderer.invoke('transfers:clear-history', id);
   },
   cancelTransfer(id) {
     return ipcRenderer.invoke('transfers:cancel', id);

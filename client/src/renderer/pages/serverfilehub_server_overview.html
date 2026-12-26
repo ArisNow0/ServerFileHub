@@ -147,9 +147,10 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
     .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
     [hidden] { display: none !important; }
   </style>
+  <link rel="stylesheet" href="../styles/server-overview.css">
 </head>
 <body class="bg-dark-surface text-dark-on-surface font-body antialiased">
-  <div class="min-h-[1024px] flex flex-col bg-dark-surface" data-stitch-vh="min-h-[1024px]===min-h-screen">
+  <div class="h-screen flex flex-col bg-dark-surface">
     <div class="flex-1 flex min-h-0">
       <!-- Left Sidebar (Shared Shell) -->
       <aside class="w-60 shrink-0 bg-dark-surface-container-low border-r border-dark-outline-variant p-gutter-md flex flex-col justify-between">
@@ -189,6 +190,10 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
               <span class="material-symbols-outlined text-[18px]">monitoring</span>
               <span data-design-text-token="label-lg">Server Overview</span>
             </a>
+            <button type="button" data-action="console" class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-md text-dark-on-surface-variant font-label text-label-lg transition-colors duration-state-change hover:bg-dark-surface-container hover:text-dark-on-surface">
+              <span class="material-symbols-outlined text-[18px]">terminal</span>
+              <span data-design-text-token="label-lg">Console</span>
+            </button>
 
             <div class="my-gutter-xs border-t border-dark-outline-variant"></div>
 
@@ -210,10 +215,10 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
         </div>
 
         <div class="pt-gutter-md border-t border-dark-outline-variant">
-          <div class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-md text-dark-on-surface-variant font-label text-label-lg">
+          <button type="button" data-action="settings" class="w-full flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-md text-dark-on-surface-variant font-label text-label-lg hover:bg-dark-surface-container hover:text-dark-on-surface">
             <span class="material-symbols-outlined text-[18px]">settings</span>
             <span data-design-text-token="label-lg">Settings</span>
-          </div>
+          </button>
         </div>
       </aside>
 
@@ -226,127 +231,74 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
           </div>
 
           <div class="flex items-center gap-gutter-md">
-            <span id="overview-uptime" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-on-surface-variant tabular-nums">Uptime: Not available</span>
-            <span id="overview-refresh-status" data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">Auto-refresh: 15 seconds</span>
+            <span id="overview-refresh-status" role="status" class="font-body text-body-sm text-dark-on-surface-variant">Loading…</span>
             <button type="button" data-action="refresh-server-info" aria-label="Refresh server information" class="inline-flex items-center justify-center w-8 h-8 rounded-md bg-dark-surface-container border border-dark-outline-variant text-dark-on-surface-variant hover:bg-dark-surface-container-high hover:text-dark-on-surface">
               <span class="material-symbols-outlined text-[18px]">refresh</span>
             </button>
           </div>
         </div>
 
-        <!-- Bento Grid -->
-        <div class="flex-1 p-gutter-xl overflow-y-auto grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-gutter-lg content-start">
-          <!-- CPU Card -->
-          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="lg:col-span-2 p-gutter-lg rounded-lg bg-dark-surface-container-low border border-dark-outline-variant flex flex-col gap-gutter-md">
-            <header class="flex items-center justify-between">
-              <div class="flex flex-col gap-gutter-xs">
-                <h2 data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface">CPU Information</h2>
-                <span id="cpu-summary" data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">CPU model and core count: Not available</span>
-              </div>
-              <span id="cpu-val" data-design-text-token="display-lg" class="font-display text-display-lg text-accent tabular-nums">Not available</span>
-            </header>
-            <div class="h-36 w-full rounded-md bg-dark-surface-container border border-dark-outline-variant p-gutter-lg flex flex-col justify-center gap-gutter-sm">
-              <div class="flex justify-between"><span class="text-dark-on-surface-variant">Architecture</span><span id="cpu-architecture" class="font-mono text-dark-on-surface">Not available</span></div>
-              <div class="flex justify-between"><span class="text-dark-on-surface-variant">CPU load</span><span class="text-dark-on-surface">Not available</span></div>
+        <div class="overview-grid">
+          <article class="overview-card">
+            <h2>CPU</h2>
+            <strong id="cpu-val">Not available</strong>
+            <div id="cpu-history" class="cpu-history" aria-label="Recent CPU usage"></div>
+            <p id="cpu-summary">Not available</p>
+            <dl>
+              <div><dt>Logical cores</dt><dd id="cpu-cores">—</dd></div>
+              <div id="load-row"><dt>Load · 1 / 5 / 15 min</dt><dd id="overview-load">—</dd></div>
+            </dl>
+          </article>
+
+          <article class="overview-card">
+            <h2>RAM</h2>
+            <strong id="ram-val">Not available</strong>
+            <canvas id="ram-history" aria-label="Recent RAM usage" role="img"></canvas>
+            <dl>
+              <div><dt>Used</dt><dd id="ram-used">—</dd></div>
+              <div><dt>Available</dt><dd id="ram-available">—</dd></div>
+              <div id="ram-free-row"><dt>Free</dt><dd id="ram-free">—</dd></div>
+              <div><dt>Total</dt><dd id="ram-total">—</dd></div>
+            </dl>
+          </article>
+
+          <article class="overview-card">
+            <h2 id="overview-disk-title">Disk · ROOT_DIR</h2>
+            <strong id="disk-val">Not available</strong>
+            <progress id="disk-usage" aria-label="Disk usage" max="100" hidden></progress>
+            <dl>
+              <div><dt>Used</dt><dd id="disk-used">—</dd></div>
+              <div><dt>Available</dt><dd id="disk-available">—</dd></div>
+              <div><dt>Total</dt><dd id="disk-total">—</dd></div>
+            </dl>
+          </article>
+
+          <article class="overview-card">
+            <h2 id="network-title">Network activity</h2>
+            <div class="network-rate">
+              <span>Inbound</span>
+              <strong id="network-in">Not available</strong>
+            </div>
+            <div class="network-rate">
+              <span>Outbound</span>
+              <strong id="network-out">Not available</strong>
             </div>
           </article>
 
-          <!-- RAM Card -->
-          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="p-gutter-lg rounded-lg bg-dark-surface-container-low border border-dark-outline-variant flex flex-col justify-between gap-gutter-md">
-            <header class="flex items-center justify-between">
-              <h2 data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface">RAM Usage</h2>
-              <span class="font-mono text-mono-sm text-dark-on-surface-variant">Not available</span>
-            </header>
-            <div class="flex flex-col gap-gutter-sm">
-              <span id="ram-val" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-dark-on-surface tabular-nums">Total: Not available</span>
-              <div class="flex flex-col gap-gutter-xs font-body text-body-sm text-dark-on-surface-variant">
-                <span>Used: Not available</span>
-                <span>Free: Not available</span>
-                <span>Available: Not available</span>
-              </div>
-            </div>
-            <div class="flex items-center justify-between pt-gutter-sm border-t border-dark-outline-variant text-dark-on-surface-variant">
-              <span data-design-text-token="body-sm" class="font-body text-body-sm">Memory metrics unavailable</span>
-              <span data-design-text-token="body-sm" class="font-body text-body-sm">Not provided by API</span>
-            </div>
-          </article>
-
-          <!-- Disk Usage Card -->
-          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="p-gutter-lg rounded-lg bg-dark-surface-container-low border border-dark-outline-variant flex flex-col gap-gutter-md">
-            <header class="flex items-center justify-between">
-              <h2 data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface">Disk Usage</h2>
-              <span class="material-symbols-outlined text-[18px] text-dark-on-surface-variant">hard_drive</span>
-            </header>
-            <div class="flex flex-col gap-gutter-md">
-              <div class="flex justify-between"><span class="text-dark-on-surface-variant">Total capacity</span><span class="text-dark-on-surface">Not available</span></div>
-              <div class="flex justify-between"><span class="text-dark-on-surface-variant">Used</span><span class="text-dark-on-surface">Not available</span></div>
-              <div class="flex justify-between"><span class="text-dark-on-surface-variant">Free</span><span class="text-dark-on-surface">Not available</span></div>
-              <div class="pt-gutter-xs border-t border-dark-outline-variant text-dark-on-surface-variant">Disk metrics are not provided by the server API.</div>
-            </div>
-          </article>
-
-          <!-- Network Activity Card -->
-          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="p-gutter-lg rounded-lg bg-dark-surface-container-low border border-dark-outline-variant flex flex-col justify-between gap-gutter-md">
-            <header class="flex items-center justify-between">
-              <h2 data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface">Network Activity</h2>
-              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-on-surface-variant">Not available</span>
-            </header>
-            <div class="grid grid-cols-2 gap-gutter-md">
-              <div class="p-gutter-md rounded-md bg-dark-surface-container border border-dark-outline-variant flex flex-col gap-gutter-xs">
-                <span data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">Inbound</span>
-                <span data-design-text-token="title-md" class="font-mono text-title-md text-accent tabular-nums">Not available</span>
-              </div>
-              <div class="p-gutter-md rounded-md bg-dark-surface-container border border-dark-outline-variant flex flex-col gap-gutter-xs">
-                <span data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">Outbound</span>
-                <span data-design-text-token="title-md" class="font-mono text-title-md text-success tabular-nums">Not available</span>
-              </div>
-            </div>
-            <div class="h-16 w-full rounded-md bg-dark-surface-container border border-dark-outline-variant p-gutter-md flex items-center justify-center text-body-sm text-dark-on-surface-variant">Traffic counters are not provided by the server API.</div>
-          </article>
-
-          <!-- System Info Card -->
-          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="p-gutter-lg rounded-lg bg-dark-surface-container-low border border-dark-outline-variant flex flex-col gap-gutter-md">
-            <header class="flex items-center justify-between">
-              <h2 data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface">System Information</h2>
-              <span class="material-symbols-outlined text-[18px] text-dark-on-surface-variant">dns</span>
-            </header>
-            <dl class="flex flex-col gap-gutter-sm">
-              <div class="flex justify-between">
-                <dt data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">Hostname</dt>
-                <dd class="font-mono text-mono-sm text-dark-on-surface">Not available</dd>
-              </div>
-              <div class="flex justify-between">
-                <dt data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">OS Version</dt>
-                <dd data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface">Not available</dd>
-              </div>
-              <div class="flex justify-between">
-                <dt data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">Kernel</dt>
-                <dd data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-on-surface">Not available</dd>
-              </div>
-              <div class="flex justify-between">
-                <dt data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">Load Average</dt>
-                <dd data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-on-surface tabular-nums">Not available</dd>
-              </div>
-              <div class="flex justify-between">
-                <dt data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">Platform</dt>
-                <dd id="overview-platform" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-on-surface">Not available</dd>
-              </div>
-              <div class="flex justify-between">
-                <dt data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">Architecture</dt>
-                <dd id="overview-architecture" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-on-surface">Not available</dd>
-              </div>
-              <div class="flex justify-between">
-                <dt data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">Node.js</dt>
-                <dd id="overview-node-version" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-on-surface">Not available</dd>
-              </div>
-              <div class="flex justify-between">
-                <dt data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">API Version</dt>
-                <dd id="overview-version" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-on-surface">Not available</dd>
-              </div>
-              <div class="flex justify-between gap-gutter-md">
-                <dt data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">Root Directory</dt>
-                <dd id="overview-root-dir" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-on-surface text-right break-all">Not available</dd>
-              </div>
+          <article class="overview-card system-info">
+            <h2>System information</h2>
+            <dl>
+              <div><dt>Hostname</dt><dd id="overview-hostname">—</dd></div>
+              <div><dt>OS</dt><dd id="overview-os">—</dd></div>
+              <div><dt>Kernel</dt><dd id="overview-kernel">—</dd></div>
+              <div><dt>Platform</dt><dd id="overview-platform">—</dd></div>
+              <div><dt>Architecture</dt><dd id="overview-architecture">—</dd></div>
+              <div><dt>System uptime</dt><dd id="overview-system-uptime">—</dd></div>
+              <div><dt>API uptime</dt><dd id="overview-uptime">—</dd></div>
+              <div><dt>Node.js</dt><dd id="overview-node-version">—</dd></div>
+              <div><dt>API version</dt><dd id="overview-version">—</dd></div>
+              <div><dt>Upload limit</dt><dd id="overview-upload-limit">—</dd></div>
+              <div class="root-path"><dt id="overview-root-label">Root directory</dt><dd id="overview-root-dir">—</dd></div>
             </dl>
           </article>
         </div>

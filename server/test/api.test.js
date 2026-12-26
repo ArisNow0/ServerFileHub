@@ -24,6 +24,7 @@ test('server info requires a bearer token', async () => {
   const app = createApp({ host: '127.0.0.1', port: 3000, rootDir, apiToken: 'test-secret', nodeEnv: 'test' });
   try {
     await request(app).get('/api/server/info').expect(401);
+    await request(app).get('/api/server/info?overview=1').expect(401);
     await request(app).get('/api/server/info').set('Authorization', 'Bearer wrong').expect(401);
     await request(app).get('/api/server/info').set('Authorization', 'Bearer test-secret').expect(200);
 
