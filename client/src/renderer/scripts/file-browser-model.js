@@ -1,4 +1,5 @@
 (() => {
+  const t = (key, values) => globalThis.serverFileHubI18n?.t(key, values) || key;
   function normalizePath(input) {
     if (typeof input !== 'string' || input.length > 4096 || /[\0-\x1f\x7f]/.test(input)) {
       throw new TypeError('Invalid directory path.');
@@ -30,13 +31,13 @@
   }
 
   function rootLabel(serverInfo) {
-    if (serverInfo?.locations?.length) return 'Locations';
+    if (serverInfo?.locations?.length) return t('Locations');
     const root = serverInfo?.rootDir;
-    if (typeof root !== 'string' || !root) return 'Server';
-    if (root === '/') return serverInfo.platform === 'linux' ? 'Linux' : 'Root';
+    if (typeof root !== 'string' || !root) return t('Server');
+    if (root === '/') return serverInfo.platform === 'linux' ? 'Linux' : t('Root');
     const path = serverInfo.platform === 'win32' ? root.replace(/\\/g, '/') : root;
     const name = path.replace(/\/+$/, '').split('/').pop();
-    return name || 'Root';
+    return name || t('Root');
   }
 
   function breadcrumbs(directoryPath, serverInfo) {
@@ -152,7 +153,7 @@
     const date = new Date(value);
     return Number.isNaN(date.getTime())
       ? '—'
-      : new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+      : new Intl.DateTimeFormat(globalThis.document?.documentElement.lang, { dateStyle: 'medium', timeStyle: 'short' }).format(date);
   }
 
   function renameCaretPosition(item) {
@@ -162,11 +163,11 @@
   }
 
   function typeLabel(item) {
-    if (item.type === 'directory') return 'Folder';
-    if (item.type === 'symlink') return 'Symbolic link';
+    if (item.type === 'directory') return t('Folder');
+    if (item.type === 'symlink') return t('Symbolic link');
     return typeof item.extension === 'string' && item.extension
-      ? `File (${item.extension})`
-      : 'File';
+      ? globalThis.serverFileHubI18n?.t('File ({extension})', { extension: item.extension }) || `File (${item.extension})`
+      : t('File');
   }
 
   function iconFor(item) {

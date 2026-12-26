@@ -1,8 +1,9 @@
 const path = require('node:path');
 const WebSocket = require('ws');
 const { createConsoleCredentials, targetFor } = require('./consoleCredentials');
+const { catalogFor } = require('./locales');
 
-function createConsoleWindows(ipcMain, getConnection) {
+function createConsoleWindows(ipcMain, getConnection, getLanguage) {
   const windows = new Map();
   const credentials = createConsoleCredentials();
   const send = (entry, channel, data) => {
@@ -55,7 +56,8 @@ function createConsoleWindows(ipcMain, getConnection) {
     window.webContents.once('destroyed', () => close(entry));
     window.webContents.once('render-process-gone', () => window.destroy());
     window.webContents.on('did-finish-load', () => send(entry, 'console:info', {
-      host: url.host, platform: info.platform, remembered: Boolean(credentials.load(target))
+      host: url.host, platform: info.platform, remembered: Boolean(credentials.load(target)),
+      language: getLanguage(), messages: catalogFor(getLanguage())
     }));
     window.loadFile(path.join(__dirname, '..', 'renderer', 'pages', 'console.html'))
       .catch(() => { if (!window.isDestroyed()) window.destroy(); });

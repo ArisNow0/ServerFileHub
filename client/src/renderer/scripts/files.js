@@ -1,4 +1,5 @@
 (() => {
+  const { t } = window.serverFileHubI18n;
   const model = window.serverFileHubFileModel;
   const previewModel = window.serverFileHubFilePreviewModel;
   if (!model || !previewModel) {
@@ -158,7 +159,7 @@
     const type = document.createElement('span');
     type.dataset.designTextToken = 'body-sm';
     type.className = 'font-body text-body-sm text-dark-on-surface-variant';
-    type.textContent = location?.disk ? 'Disk' : model.typeLabel(item);
+    type.textContent = location?.disk ? t('Disk') : model.typeLabel(item);
     typeCell.append(type);
     element.append(typeCell);
     return element;
@@ -174,7 +175,7 @@
     }
     button.dataset.parentEntry = 'true';
     button.className = grid ? 'parent-entry parent-grid' : 'parent-entry';
-    button.title = 'Open parent folder';
+    button.title = t('Open parent folder');
     button.setAttribute('aria-label', button.title);
     button.append(createIcon('folder', 'text-accent', grid ? 'text-[36px]' : 'text-[18px]'), '..');
     if (grid) return button;
@@ -212,7 +213,7 @@
       if (item.name) button.dataset.dropDirectory = button.dataset.path;
       if (item.name === active) button.setAttribute('aria-current', 'location');
       button.append(createIcon(item.disk ? 'hard_drive' : item.name ? 'folder' : 'storage', 'text-accent', 'text-[16px]'));
-      button.append(item.name ? locationLabel(item) : 'Locations');
+      button.append(item.name ? locationLabel(item) : t('Locations'));
       tabs.append(button);
     }
     for (const button of document.querySelectorAll('[data-action="new-folder"],[data-action="new-file"],[data-action="upload"]')) {
@@ -221,7 +222,7 @@
   }
 
   function renderBreadcrumbs() {
-    const breadcrumb = document.querySelector('[aria-label="Breadcrumb"]');
+    const breadcrumb = document.querySelector('#breadcrumbs');
     breadcrumb.replaceChildren();
     const { serverInfo } = window.serverFileHubUI.getState();
     const parts = model.breadcrumbs(state.currentPath, serverInfo);
@@ -264,9 +265,10 @@
       header.setAttribute('aria-sort', active
         ? state.sortDirection === 'asc' ? 'ascending' : 'descending'
         : 'none');
-      header.setAttribute('aria-label', `Sort by ${sortLabels[key] || key}${active
-        ? `, ${state.sortDirection === 'asc' ? 'ascending' : 'descending'}`
-        : ''}`);
+      const sortLabel = t('Sort by {key}', { key: t(sortLabels[key] || key) });
+      header.setAttribute('aria-label', active
+        ? sortLabel + ', ' + t(state.sortDirection === 'asc' ? 'ascending' : 'descending')
+        : sortLabel);
     }
   }
 
@@ -278,8 +280,10 @@
       0
     );
     const footer = document.getElementById('status-count');
-    const loading = state.pendingPath ? ' • Loading…' : '';
-    footer.textContent = `${filtered.length} of ${state.items.length} items • ${selectedVisible} selected${loading}`;
+    const loading = state.pendingPath ? ' • ' + t('Loading…') : '';
+    footer.textContent = t('{shown} of {total} items • {selected} selected', {
+      shown: filtered.length, total: state.items.length, selected: selectedVisible
+    }) + loading;
     footer.setAttribute('aria-live', 'polite');
   }
 
@@ -379,7 +383,7 @@
         if (requestId !== state.requestId) return false;
         state.pendingPath = null;
         renderStatus(visibleItems());
-        window.serverFileHubUI.notify(`${friendlyFileError(error)} Use Refresh to retry.`, 'error');
+        window.serverFileHubUI.notify(t(friendlyFileError(error)) + ' ' + t('Use Refresh to retry.'), 'error');
         return false;
       } finally {
         state.inFlight.delete(directoryPath);
@@ -523,26 +527,26 @@
     document.getElementById('preview-file-path').textContent = preview.path;
     document.getElementById('preview-loading').hidden = preview.status !== 'loading';
     document.getElementById('preview-error').hidden = preview.status !== 'error';
-    document.getElementById('preview-error-message').textContent = preview.error || 'Could not load this file.';
+    document.getElementById('preview-error-message').textContent = t(preview.error || 'Could not load this file.');
     document.getElementById('editor-conflict').hidden = !preview.conflict;
     document.getElementById('editor-tools').hidden = preview.mode !== 'text' || preview.status !== 'ready';
     document.getElementById('image-tools').hidden = preview.mode !== 'image' || preview.status !== 'ready';
     document.getElementById('editor-surface').hidden = preview.mode !== 'text' || preview.status !== 'ready';
     document.getElementById('image-preview-panel').hidden = preview.mode !== 'image' || preview.status !== 'ready';
     const copyButton = modal.querySelector('[data-command="Copy"]');
-    copyButton.textContent = preview.mode === 'image' ? 'Copy image' : 'Copy';
+    copyButton.textContent = t(preview.mode === 'image' ? 'Copy image' : 'Copy');
     copyButton.disabled = preview.mode === 'image' && preview.status !== 'ready';
 
     if (preview.mode === 'text') {
       const editor = document.getElementById('editor-content');
       if (editor.value !== preview.content) editor.value = preview.content;
       editor.disabled = preview.status !== 'ready' || preview.saving || preview.readOnly;
-      document.getElementById('preview-language').textContent = preview.label
-        + (preview.readOnly ? ' • Read only' : '');
-      document.getElementById('preview-unsaved-state').textContent = preview.dirty ? 'Unsaved' : '';
+      document.getElementById('preview-language').textContent = t(preview.label)
+        + (preview.readOnly ? ' • ' + t('Read only') : '');
+      document.getElementById('preview-unsaved-state').textContent = preview.dirty ? t('Unsaved') : '';
       const saveButton = document.getElementById('save-file-button');
       saveButton.disabled = preview.status !== 'ready' || preview.saving || preview.readOnly || !preview.dirty;
-      saveButton.textContent = preview.saving ? 'Saving…' : 'Save';
+      saveButton.textContent = t(preview.saving ? 'Saving…' : 'Save');
       updateEditorHighlight();
     }
 
@@ -701,9 +705,9 @@
         preview.status = 'ready';
         preview.width = image.naturalWidth;
         preview.height = image.naturalHeight;
-        document.getElementById('image-format').textContent = `Format: ${result.mimeType}`;
-        document.getElementById('image-dimensions').textContent = `Dimensions: ${preview.width} × ${preview.height}`;
-        document.getElementById('image-size').textContent = `Size: ${formatPreviewSize(result.size)}`;
+        document.getElementById('image-format').textContent = t('Format: {format}', { format: result.mimeType });
+        document.getElementById('image-dimensions').textContent = t('Dimensions: {size}', { size: `${preview.width} × ${preview.height}` });
+        document.getElementById('image-size').textContent = t('Size: {size}', { size: formatPreviewSize(result.size) });
         renderPreview();
         requestAnimationFrame(() => {
           if (state.preview !== preview || !preview.fit) return;
@@ -723,7 +727,7 @@
     try {
       const result = await window.serverFileHub.startDownloads([filePath]);
       if (result.cancelled) return;
-      await reportTransfers(result, `${name} added to Transfers.`);
+      await reportTransfers(result, t('{name} added to Transfers.', { name }));
     } catch (error) {
       window.serverFileHubUI.notify(error.message || 'Could not download the file.', 'error');
     }
@@ -735,7 +739,7 @@
     if (state.preview?.path === filePath && state.preview.status !== 'error') return;
     const classification = previewModel.classifyFile(item.name);
     if (classification.kind === 'unknown') {
-      if (window.confirm(`Preview is not available for ${item.name}. Download it instead?`)) {
+      if (window.confirm(t('Preview is not available for {name}. Download it instead?', { name: item.name }))) {
         await downloadFile(filePath, item.name);
       }
       return;
@@ -905,7 +909,7 @@
     for (const button of document.querySelectorAll('#file-operation-modal [data-action="cancel-operation"]')) {
       button.disabled = busy;
     }
-    document.getElementById('file-operation-submit').textContent = busy ? 'Working…' : operationSubmitLabel();
+    document.getElementById('file-operation-submit').textContent = t(busy ? 'Working…' : operationSubmitLabel());
   }
 
   function operationSubmitLabel() {
@@ -938,18 +942,18 @@
     const destinationInput = document.getElementById('file-operation-destination');
     const nameLabel = document.getElementById('file-operation-name-label');
     const destinationLabel = document.getElementById('file-operation-destination-label');
-    document.getElementById('file-operation-title').textContent = title;
+    document.getElementById('file-operation-title').textContent = t(title);
 
     const needsName = ['create-directory', 'create-file', 'rename'].includes(type);
     nameField.hidden = !needsName;
     destinationField.hidden = !['copy', 'move', 'upload'].includes(type);
-    nameLabel.textContent = type === 'create-file' ? 'File name' : type === 'rename' ? 'New name' : 'Folder name';
+    nameLabel.textContent = t(type === 'create-file' ? 'File name' : type === 'rename' ? 'New name' : 'Folder name');
     nameInput.value = type === 'rename' ? item.name : '';
-    nameInput.placeholder = type === 'rename' ? item.name : type === 'create-file' ? 'e.g. notes.txt' : 'e.g. backups';
-    destinationLabel.textContent = type === 'upload' ? 'Upload to server path' : 'Destination server path';
+    nameInput.placeholder = type === 'rename' ? item.name : t(type === 'create-file' ? 'e.g. notes.txt' : 'e.g. backups');
+    destinationLabel.textContent = t(type === 'upload' ? 'Upload to server path' : 'Destination server path');
     destinationInput.value = type === 'upload' ? state.currentPath : '';
-    destinationInput.placeholder = type === 'upload' ? state.currentPath : 'e.g. /backups';
-    document.getElementById('file-operation-submit').textContent = operationSubmitLabel();
+    destinationInput.placeholder = type === 'upload' ? state.currentPath : t('e.g. /backups');
+    document.getElementById('file-operation-submit').textContent = t(operationSubmitLabel());
     modal.hidden = false;
     closeContextMenu();
     (needsName ? nameInput : destinationInput).focus();
@@ -983,12 +987,12 @@
     const percent = indicator?.percent;
     handle.dataset.exportStatus = status;
     handle.style.setProperty('--export-progress', `${percent || 0}%`);
-    handle.title = {
+    handle.title = t({
       idle: 'Click to prepare for Windows Explorer or Desktop',
-      preparing: `Preparing for Windows${percent == null ? '…' : ' • ' + percent + '%'}`,
+      preparing: percent == null ? 'Preparing for Windows…' : t('Preparing for Windows') + ' • ' + percent + '%',
       ready: 'Ready — drag to Windows Explorer or Desktop',
       failed: 'Preparation failed — drag to retry'
-    }[status];
+    }[status]);
     handle.setAttribute('aria-label', handle.title);
   }
 
@@ -1017,7 +1021,7 @@
     }
     const jobs = transfers.filter(job => result.transferIds.includes(job.id));
     const failed = jobs.find(job => job.status === 'failed');
-    if (failed) window.serverFileHubUI.notify(`${failed.name}: ${failed.error}`, 'error');
+    if (failed) window.serverFileHubUI.notify(`${failed.name}: ${t(failed.error)}`, 'error');
     else if (jobs.some(job => job.notifications !== false && job.status !== 'cancelled')) {
       window.serverFileHubUI.notify(message, 'info');
     }
@@ -1035,7 +1039,7 @@
       dropUploads.delete(transfer.id);
       if (transfer.notifications === false && transfer.status !== 'failed') continue;
       const message = transfer.status === 'completed'
-        ? `Uploaded ${transfer.serverPath}` : `${transfer.name}: ${transfer.error || 'Upload cancelled.'}`;
+        ? t('Uploaded {path}', { path: transfer.serverPath }) : `${transfer.name}: ${t(transfer.error || 'Upload cancelled.')}`;
       window.serverFileHubUI.notify(message, transfer.status === 'completed' ? 'success' : 'warning');
     }
     if (!nativeTransfers.size) return;
@@ -1058,7 +1062,7 @@
       const progress = jobs.every(job => job.totalBytes !== null) && total > 0
         ? `${Math.min(99, Math.floor(bytes * 100 / total))}% • ${formatPreviewSize(bytes)} / ${formatPreviewSize(total)}`
         : formatPreviewSize(bytes);
-      dragProgress.textContent = `Preparing for Windows • ${progress}`;
+      dragProgress.textContent = t('Preparing for Windows') + ' • ' + progress;
       return;
     }
     const failed = jobs.find(job => job.status !== 'completed');
@@ -1090,8 +1094,8 @@
     }
     if (channel === 'drag:drop') {
       for (const id of result.transferIds) dropUploads.add(id);
-      const skipped = result.skipped ? ` ${result.skipped} skipped.` : '';
-      await reportTransfers(result, `${result.transferIds.length} uploads added to Transfers.${skipped}`);
+      const skipped = result.skipped ? ' ' + t('{count} skipped.', { count: result.skipped }) : '';
+      await reportTransfers(result, t('{count} uploads added to Transfers.', { count: result.transferIds.length }) + skipped);
       return;
     } else {
       result.transferIds.forEach((id, index) => {
@@ -1099,7 +1103,7 @@
         nativeTransfers.set(id, path);
         setExportIndicator(path, 'preparing');
       });
-      dragProgress.textContent = 'Preparing for Windows…';
+      dragProgress.textContent = t('Preparing for Windows…');
       dragProgress.hidden = false;
       browserHelp.hidden = true;
       cancelDrag.hidden = false;
@@ -1143,14 +1147,13 @@
   function showBatchResult(action, results, refreshFailed = false) {
     const succeeded = results.filter((result) => result.success);
     const failed = results.filter((result) => !result.success);
-    const noun = action === 'delete' ? 'deleted' : action === 'copy' ? 'copied' : 'moved';
-    const messages = [`${succeeded.length} ${noun}; ${failed.length} failed.`];
+    const messages = [t('{count} succeeded • {failed} failed.', { count: succeeded.length, failed: failed.length })];
     for (const result of failed) {
       const target = result.filePath || result.sourcePath || '';
       const name = target.split('/').filter(Boolean).pop() || target;
-      messages.push(`${name}: ${result.message}`);
+      messages.push(`${name}: ${t(result.message)}`);
     }
-    if (refreshFailed && succeeded.length) messages.push('The operation succeeded, but the directory could not be refreshed; use Refresh.');
+    if (refreshFailed && succeeded.length) messages.push(t('The operation succeeded, but the directory could not be refreshed; use Refresh.'));
     const hasErrors = failed.length > 0 || refreshFailed;
     window.serverFileHubUI.notify(messages.join(' • '), hasErrors ? 'error' : 'success', {
       persistent: hasErrors
@@ -1205,12 +1208,16 @@
         const names = new Set(listing.items.map(item => item.name));
         const conflicts = items.filter(item => names.has(item.name));
         if (conflicts.length) {
-          const message = `Already in ${destinationDirectory}: ${conflicts.map(item => item.name).join(', ')}`;
+          const message = t('Already in {directory}: {names}', {
+            directory: destinationDirectory, names: conflicts.map(item => item.name).join(', ')
+          });
           if (conflicts.length === items.length) {
-            window.alert(`${message}\nNo items were changed.`);
+            window.alert(message + '\n' + t('No items were changed.'));
             return;
           }
-          if (!window.confirm(`${message}\nSkip these items and ${action} the rest?`)) return;
+          if (!window.confirm(message + '\n' + t('Skip these items and {action} the rest?', {
+            action: t(action === 'copy' ? 'Copy' : 'Move')
+          }))) return;
           sourcePaths = sourcePaths.filter(file => !names.has(file.split('/').pop()));
         }
       }
@@ -1269,7 +1276,7 @@
         for (const item of selectedItems()) {
           if (model.isSameOrDescendant(itemPath(item), model.childPath(destinationDirectory, item.name))) {
             window.serverFileHubUI.notify(
-              `${item.name}: the destination cannot be the item itself or one of its descendants.`,
+              t('{name}: the destination cannot be the item itself or one of its descendants.', { name: item.name }),
               'error'
             );
             destinationInput.focus();
@@ -1292,7 +1299,7 @@
         setOperationBusy(false);
         closeOperationModal();
         if (result.cancelled) return;
-        await reportTransfers(result, `${result.transferIds.length} uploads added to Transfers.`);
+        await reportTransfers(result, t('{count} uploads added to Transfers.', { count: result.transferIds.length }));
         return;
       } else {
         setOperationBusy(false);
@@ -1313,7 +1320,7 @@
           ? 'File created.'
           : 'Item renamed.';
       window.serverFileHubUI.notify(
-        refreshed ? label : `${label} The directory could not be refreshed; use Refresh.`,
+        refreshed ? t(label) : t(label) + ' ' + t('The directory could not be refreshed; use Refresh.'),
         refreshed ? 'success' : 'warning',
         { persistent: !refreshed }
       );
@@ -1349,8 +1356,9 @@
       if (result.action === 'upload') {
         updateClipboard({ action: 'upload', sourcePaths: [] });
         for (const id of result.transferIds) dropUploads.add(id);
-        const skipped = result.skipped ? ` ${result.skipped} skipped.` : '';
-        await reportTransfers(result, `${result.transferIds.length} uploads added to Transfers.${skipped} Local files are kept.`);
+        const skipped = result.skipped ? ' ' + t('{count} skipped.', { count: result.skipped }) : '';
+        await reportTransfers(result, t('{count} uploads added to Transfers.', { count: result.transferIds.length })
+          + skipped + ' ' + t('Local files are kept.'));
         return;
       }
       updateClipboard(result.clipboard);
@@ -1395,7 +1403,7 @@
       if (!filePaths.length || filePaths.length !== items.length) return;
       try {
         const result = await window.serverFileHub.startDownloads(filePaths);
-        await reportTransfers(result, `${result.transferIds.length} downloads added to Transfers.`);
+        await reportTransfers(result, t('{count} downloads added to Transfers.', { count: result.transferIds.length }));
       } catch (error) {
         window.serverFileHubUI.notify(error.message || 'Could not start the downloads.', 'error');
       }
@@ -1422,7 +1430,9 @@
       try {
         const action = command === 'Copy' ? 'copy' : 'move';
         updateClipboard(await window.serverFileHub.stageFiles(action, items.map(itemPath)));
-        window.serverFileHubUI.notify(`${items.length} item(s) ready to ${action}. Open a folder and press Ctrl+V.`, 'info');
+        window.serverFileHubUI.notify(t('{count} item(s) ready to {action}. Open a folder and press Ctrl+V.', {
+          count: items.length, action: t(command === 'Copy' ? 'Copy' : 'Move')
+        }), 'info');
       } catch (error) {
         window.serverFileHubUI.notify(error.message || 'Could not copy the selection.', 'error');
       }
@@ -1485,14 +1495,14 @@
         meta.textContent = `${item.path} • ${model.typeLabel(item)} • ${model.formatSize(item.size)} • ${model.formatModified(item.modifiedAt)}`;
         details.append(name, meta);
         const open = document.createElement('button');
-        open.textContent = 'Open';
+        open.textContent = t('Open');
         open.className = 'preview-tool-button';
         open.onclick = () => act(item, 'Open');
         const menu = document.createElement('select');
-        menu.setAttribute('aria-label', `Actions for ${item.name}`);
-        menu.add(new Option('Actions', ''));
+        menu.setAttribute('aria-label', t('Actions for {name}', { name: item.name }));
+        menu.add(new Option(t('Actions'), ''));
         for (const action of actions.slice(1)) {
-          if (action !== 'Download' || item.type === 'file') menu.add(new Option(action, action));
+          if (action !== 'Download' || item.type === 'file') menu.add(new Option(t(action), action));
         }
         menu.onchange = () => { if (menu.value) void act(item, menu.value); };
         row.append(details, open, menu);
@@ -1509,18 +1519,18 @@
       }
       more.hidden = true;
       cancel.disabled = false;
-      summary.textContent = 'Searching…';
+      summary.textContent = t('Searching…');
       try {
         const page = await window.serverFileHub.searchFiles(query);
         if (id !== request || page.cancelled) return;
         found.push(...page.items);
         renderResults();
         more.hidden = !page.cursor;
-        summary.textContent = found.length || page.cursor ? `${page.count} results` : 'No results';
-        if (page.truncated) summary.textContent += ' • Limit reached';
-        if (page.skipped) summary.textContent += ` • ${page.skipped} inaccessible`;
+        summary.textContent = found.length || page.cursor ? t('{count} results', { count: page.count }) : t('No results');
+        if (page.truncated) summary.textContent += ' • ' + t('Limit reached');
+        if (page.skipped) summary.textContent += ' • ' + t('{count} inaccessible', { count: page.skipped });
       } catch (error) {
-        if (id === request) summary.textContent = error.message || 'Search failed.';
+        if (id === request) summary.textContent = t(error.message || 'Search failed.');
       } finally {
         if (id === request) cancel.disabled = more.hidden;
       }
@@ -1546,7 +1556,7 @@
       void window.serverFileHub.cancelSearch();
       cancel.disabled = true;
       more.hidden = true;
-      summary.textContent = 'Search cancelled.';
+      summary.textContent = t('Search cancelled.');
     };
     document.getElementById('search-close').onclick = () => dialog.close();
     dialog.onclose = () => {
@@ -1578,7 +1588,7 @@
   function dropTarget(element, copy = false) {
     if (state.operationPending || state.modalOperation || state.preview || state.pendingPath) return null;
     const target = element?.closest('[data-drop-directory]');
-    if (!target || (!browser.contains(target) && !target.closest('[aria-label="Breadcrumb"], #location-tabs'))) return null;
+    if (!target || (!browser.contains(target) && !target.closest('#breadcrumbs, #location-tabs'))) return null;
     const directory = target.dataset.dropDirectory;
     if (dragged) {
       if (target === browser || state.currentPath !== dragged.directory || !dragged.items
@@ -1632,7 +1642,7 @@
       dragGhost.id = 'drag-ghost';
       dragGhost.setAttribute('aria-hidden', 'true');
       const label = document.createElement('span');
-      label.textContent = dragged.items.length > 1 ? `${dragged.items.length} items` : item.name;
+      label.textContent = dragged.items.length > 1 ? t('{count} items', { count: dragged.items.length }) : item.name;
       dragGhost.append(createIcon(model.iconFor(item), 'text-accent', 'text-[20px]'), label);
       document.body.append(dragGhost);
     }
@@ -1665,7 +1675,7 @@
       highlighted = drop.target;
       highlighted.classList.add('is-drop-target');
     }
-    dropHint.textContent = `${drop.action.toUpperCase()} → ${drop.directory}`;
+    dropHint.textContent = t(drop.action === 'copy' ? 'Copy' : drop.action === 'move' ? 'Move' : 'Upload') + ' → ' + drop.directory;
     dropHint.hidden = false;
     browserHelp.hidden = true;
   }

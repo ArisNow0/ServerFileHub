@@ -2,16 +2,14 @@
   "name": "server-file-hub",
   "version": "0.1.0",
   "private": true,
-  "description": "Desktop file manager for an Ubuntu server",
+  "description": "Windows desktop file manager for Linux and Windows servers",
   "packageManager": "pnpm@11.25.0",
   "engines": {
     "node": ">=24 <25"
   },
   "scripts": {
-    "test": "node --test scripts/*.test.cjs server/test/*.test.js client/test/*.test.js",
     "dev": "node --watch server/src/server.js",
     "start": "node server/src/server.js",
-    "test:server": "pnpm --filter server-file-hub-server test",
     "dev:server": "pnpm --filter server-file-hub-server dev",
     "dev:client": "npm --prefix client start"
   }

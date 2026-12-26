@@ -79,6 +79,18 @@ contextBridge.exposeInMainWorld('serverFileHub', {
   getAppState() {
     return ipcRenderer.invoke('app:get-state');
   },
+  getTranslations() {
+    return ipcRenderer.invoke('app:get-translations');
+  },
+  checkForUpdates() {
+    return ipcRenderer.invoke('app:check-updates');
+  },
+  openRepository() {
+    return ipcRenderer.invoke('app:open-repository');
+  },
+  openReleases() {
+    return ipcRenderer.invoke('app:open-releases');
+  },
   setRememberDirectory(enabled) {
     return ipcRenderer.invoke('app:remember-directory', enabled);
   },

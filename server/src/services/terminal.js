@@ -13,9 +13,18 @@ function windowsTerminal(rootDir, size, output, exit) {
   // PowerShell uses PATHEXT to resolve extensionless commands such as pip.
   env.PATHEXT ||= '.COM;.EXE;.BAT;.CMD';
   const executable = path.join(env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  const terminal = spawn(executable, ['-NoLogo', '-NoProfile'], {
-    ...size, cwd: rootDir, env, useConpty: true, useConptyDll: true, name: 'xterm-256color'
-  });
+  // The ConPTY worker inherits process.env separately from the shell's env.
+  // Keep Node's watch:require messages out of that worker's data channel.
+  const watch = process.env.WATCH_REPORT_DEPENDENCIES;
+  if (watch) delete process.env.WATCH_REPORT_DEPENDENCIES;
+  let terminal;
+  try {
+    terminal = spawn(executable, ['-NoLogo', '-NoProfile'], {
+      ...size, cwd: rootDir, env, useConpty: true, useConptyDll: true, name: 'xterm-256color'
+    });
+  } finally {
+    if (watch) process.env.WATCH_REPORT_DEPENDENCIES = watch;
+  }
   terminal.onData(output);
   let ended = false;
   terminal.onExit(() => {

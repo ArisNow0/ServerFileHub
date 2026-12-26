@@ -147,6 +147,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
     .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
     [hidden] { display: none !important; }
   </style>
+  <link rel="stylesheet" href="../styles/settings.css">
 </head>
 <body class="bg-dark-surface text-dark-on-surface font-body antialiased">
   <div class="h-screen flex flex-col bg-dark-surface">
@@ -199,14 +200,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
             <div class="flex items-center justify-between gap-gutter-sm px-gutter-md py-gutter-sm rounded-md text-dark-on-surface-variant opacity-75">
               <span class="flex items-center gap-gutter-md">
                 <span class="material-symbols-outlined text-[18px]">deployed_code</span>
-                <span data-design-text-token="label-lg" class="font-label text-label-lg">Docker</span>
-              </span>
-              <span data-design-text-token="label-sm" class="px-gutter-sm py-0.5 rounded-sm bg-dark-surface-container text-dark-on-surface-variant font-label text-label-sm">Soon</span>
-            </div>
-            <div class="flex items-center justify-between gap-gutter-sm px-gutter-md py-gutter-sm rounded-md text-dark-on-surface-variant opacity-75">
-              <span class="flex items-center gap-gutter-md">
-                <span class="material-symbols-outlined text-[18px]">hard_drive</span>
-                <span data-design-text-token="label-lg" class="font-label text-label-lg">Disks</span>
+                <span data-design-text-token="label-lg" class="font-label text-label-lg">Something else</span>
               </span>
               <span data-design-text-token="label-sm" class="px-gutter-sm py-0.5 rounded-sm bg-dark-surface-container text-dark-on-surface-variant font-label text-label-sm">Soon</span>
             </div>
@@ -214,6 +208,10 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
         </div>
 
         <div class="pt-gutter-md border-t border-dark-outline-variant">
+          <button type="button" data-action="github" class="w-full flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-md text-dark-on-surface-variant font-label text-label-lg hover:bg-dark-surface-container hover:text-dark-on-surface">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">open_in_new</span>
+            <span>GitHub</span>
+          </button>
           <button type="button" data-action="settings" class="w-full flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-md text-dark-on-surface-variant font-label text-label-lg hover:bg-dark-surface-container hover:text-dark-on-surface">
             <span class="material-symbols-outlined text-[18px]">settings</span>
             <span data-design-text-token="label-lg">Settings</span>
@@ -262,6 +260,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
     </div>
   </div>
 
+  <script src="../scripts/i18n.js"></script>
   <script src="../scripts/common.js"></script>
   <script src="../scripts/transfers.js"></script>
 

@@ -1,4 +1,5 @@
 const { validateServerInfoResponse } = require('./serverClient');
+const { hasLanguage } = require('./locales');
 
 const PAGE_FILES = Object.freeze({
   connection: 'serverfilehub_connection.html',
@@ -19,6 +20,7 @@ const STATE_FIELDS = new Set([
   'currentPage',
   'filesDirectory',
   'rememberDirectory',
+  'language',
   'serverInfo',
   'serverUrl',
   'lastConnectionError'
@@ -31,6 +33,7 @@ function createAppState(onChange = () => {}) {
     filesDirectory: '/',
     locationPaths: {},
     rememberDirectory: true,
+    language: 'en',
     serverInfo: null,
     serverUrl: null,
     lastConnectionError: null,
@@ -57,6 +60,9 @@ function createAppState(onChange = () => {}) {
       throw new TypeError('Invalid application page.');
     }
     const safePatch = { ...patch };
+    if (Object.hasOwn(safePatch, 'language') && !hasLanguage(safePatch.language)) {
+      throw new TypeError('Invalid language.');
+    }
     if (Object.hasOwn(safePatch, 'rememberDirectory') && typeof safePatch.rememberDirectory !== 'boolean') {
       throw new TypeError('Invalid directory preference.');
     }

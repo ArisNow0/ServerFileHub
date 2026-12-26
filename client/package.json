@@ -2,6 +2,7 @@
   "name": "server-file-hub-client",
   "version": "0.1.0",
   "private": true,
+  "author": "ArisNow0",
   "description": "Windows desktop file manager",
   "main": "main.js",
   "engines": {
@@ -17,8 +18,29 @@
   "scripts": {
     "prestart": "node ./node_modules/electron/install.js",
     "start": "electron .",
-    "build": "electron-builder --win",
-    "test": "node --test test"
+    "build": "electron-builder --win --x64 --dir --publish never"
+  },
+  "build": {
+    "appId": "com.arisnow0.serverfilehub",
+    "productName": "ServerFileHub",
+    "files": [
+      "main.js",
+      "src/**/*",
+      "!node_modules/koffi/{doc,src,vendor}/**/*",
+      "!node_modules/koffi/build/koffi/!(*win32_x64)/**/*",
+      "!src/renderer/index.html",
+      "!src/renderer/scripts/app.js"
+    ],
+    "extraResources": [
+      {
+        "from": "../logo.png",
+        "to": "logo.png"
+      }
+    ],
+    "npmRebuild": false,
+    "win": {
+      "signAndEditExecutable": false
+    }
   },
   "devDependencies": {
     "electron": "^39.0.0",

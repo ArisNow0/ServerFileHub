@@ -1,4 +1,5 @@
 (() => {
+  const { t } = window.serverFileHubI18n;
   const notAvailable = 'Not available';
   const refreshButton = document.querySelector('[data-action="refresh-server-info"]');
   const refreshStatus = document.getElementById('overview-refresh-status');
@@ -50,17 +51,17 @@
     const element = document.getElementById(id);
     if (element) element.textContent = typeof value === 'string' && value.trim()
       ? value
-      : notAvailable;
+      : t(notAvailable);
   }
 
   function formatUptime(value) {
     if (!Number.isFinite(value) || value < 0) return notAvailable;
-    if (value < 60) return `${Math.floor(value)}s`;
+    if (value < 60) return t('{seconds}s', { seconds: Math.floor(value) });
     const totalMinutes = Math.floor(value / 60);
     const days = Math.floor(totalMinutes / 1440);
     const hours = Math.floor((totalMinutes % 1440) / 60);
     const minutes = totalMinutes % 60;
-    return `${days}d ${hours}h ${minutes}m`;
+    return t('{days}d {hours}h {minutes}m', { days, hours, minutes });
   }
 
   function formatBytes(bytes) {
@@ -127,35 +128,34 @@
     setValue('overview-platform', current.platform);
     setValue('overview-architecture', current.architecture);
     setValue('overview-root-dir', current.locations?.map(item => item.name).join(' · ') || current.rootDir);
-    setValue('overview-root-label', current.locations ? 'Locations' : 'Root directory');
-    setValue('overview-disk-title', 'Disk · ' + (current.locations?.[0].name || 'ROOT_DIR'));
+    setValue('overview-root-label', t(current.locations ? 'Locations' : 'Root directory'));
+    setValue('overview-disk-title', t('Disk · {name}', { name: current.locations?.[0].name || 'ROOT_DIR' }));
     renderCpu(metrics);
     renderCapacity('ram', metrics.ramTotal, metrics.ramTotal - metrics.ramAvailable, metrics.ramAvailable);
     setValue('ram-free', formatBytes(metrics.ramFree));
     document.getElementById('ram-free-row').hidden = metrics.ramFree === metrics.ramAvailable;
     renderCapacity('disk', metrics.diskTotal, metrics.diskUsed, metrics.diskAvailable);
-    setValue('network-title', metrics.networkScope === 'api' ? 'ServerFileHub traffic' : 'Network activity');
+    setValue('network-title', t(metrics.networkScope === 'api' ? 'ServerFileHub traffic' : 'Network activity'));
     for (const [id, rate] of [['network-in', metrics.inbound], ['network-out', metrics.outbound]]) {
       setValue(id, Number.isFinite(rate) ? formatBytes(rate) + '/s' : notAvailable);
     }
   }
 
   function markUpdated() {
-    refreshStatus.textContent = `Updated ${new Intl.DateTimeFormat(undefined, {
-      timeStyle: 'medium'
-    }).format(new Date())} • Auto-refresh: 15 seconds`;
+    const time = new Intl.DateTimeFormat(document.documentElement.lang, { timeStyle: 'medium' }).format(new Date());
+    refreshStatus.textContent = t('Updated {time} • Auto-refresh: 15 seconds', { time });
   }
 
   async function refreshInfo() {
     if (refreshPending || window.serverFileHubUI.getState().connectionStatus !== 'connected') return;
     refreshPending = true;
     refreshButton.disabled = true;
-    refreshStatus.textContent = 'Refreshing server information…';
+    refreshStatus.textContent = t('Refreshing server information…');
     try {
       await window.serverFileHub.refreshServerInfo();
     } catch (error) {
       if (window.serverFileHubUI.getState().connectionStatus !== 'connected') return;
-      refreshStatus.textContent = 'Refresh failed • showing last received data';
+      refreshStatus.textContent = t('Refresh failed • showing last received data');
       window.serverFileHubUI.notify(
         error.message || 'Could not refresh server information.',
         'error'
@@ -178,12 +178,12 @@
     window.serverFileHubUI.subscribeState((state) => {
       if (state.connectionStatus !== 'connected') {
         renderInfo();
-        refreshStatus.textContent = 'Server is disconnected.';
+        refreshStatus.textContent = t('Server is disconnected.');
         return;
       }
       renderInfo(state.serverInfo || {});
       if (state.serverInfo?.overview) markUpdated();
-      else refreshStatus.textContent = 'Server metrics unavailable';
+      else refreshStatus.textContent = t('Server metrics unavailable');
     });
     void refreshInfo();
   }).catch(() => {

@@ -1,4 +1,5 @@
 (() => {
+  const { t } = window.serverFileHubI18n;
   const addressInput = document.getElementById('inp-address');
   const portInput = document.getElementById('inp-port');
   const tokenInput = document.getElementById('inp-token');
@@ -31,7 +32,7 @@
         : serverUrl && button.querySelector('[data-saved-url]').textContent === serverUrl;
       const status = selected ? state : 'disconnected';
       button.disabled = state === 'connecting';
-      button.querySelector('[data-saved-status]').textContent = savedLabels[status];
+      button.querySelector('[data-saved-status]').textContent = t(savedLabels[status]);
       button.querySelector('[data-saved-dot]').className = `w-2 h-2 rounded-full bg-${states[status].color}`;
     }
   }
@@ -40,11 +41,11 @@
     const config = states[state] || states.connection_error;
     statusBanner.className = `p-gutter-md rounded-md bg-dark-surface-container border border-${config.border} flex items-center justify-between gap-gutter-md`;
     statusDot.className = `w-2.5 h-2.5 rounded-full bg-${config.color}`;
-    statusText.textContent = message || config.message;
+    statusText.textContent = t(message || config.message);
     document.getElementById('open-files-link').hidden = state !== 'connected';
     connectButton.disabled = state === 'connecting';
     connectButton.dataset.action = state === 'connected' ? 'disconnect' : 'connect';
-    connectButton.querySelector('span').textContent = state === 'connected' ? 'Disconnect' : state === 'connecting' ? 'Connecting...' : 'Connect';
+    connectButton.querySelector('span').textContent = t(state === 'connected' ? 'Disconnect' : state === 'connecting' ? 'Connecting...' : 'Connect');
     updateSavedStatus(state, window.serverFileHubUI.getState().serverUrl);
   }
 
@@ -73,7 +74,8 @@
     document.getElementById('server-api-version').textContent = info.version || '—';
     document.getElementById('server-node-version').textContent = info.nodeVersion || '—';
     document.getElementById('server-platform').textContent = `${info.platform || '—'} (${info.architecture || '—'})`;
-    document.getElementById('server-uptime').textContent = `${Math.floor(Number(info.uptimeSeconds || info.uptime) || 0)} seconds`;
+    const count = Math.floor(Number(info.uptimeSeconds || info.uptime) || 0);
+    document.getElementById('server-uptime').textContent = t('{count} seconds', { count });
     section.hidden = false;
   }
 

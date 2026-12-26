@@ -1,0 +1,143 @@
+#transfer-settings {
+  width: min(820px, 94vw);
+  max-height: 92vh;
+  padding: 0;
+  margin: auto;
+  overflow: hidden;
+  border-radius: 14px;
+  border: 1px solid #424753;
+  color: #e1e2ec;
+  background: #191b22;
+  color-scheme: dark;
+  font: 14px/1.45 Ubuntu, sans-serif;
+  box-shadow: 0 16px 60px #0006;
+}
+
+#transfer-settings::backdrop { background: #080a10a8; }
+#transfer-settings form { display: flex; flex-direction: column; max-height: 90vh; }
+#transfer-settings header, #transfer-settings footer {
+  display: flex;
+  align-items: center;
+  padding: 14px 22px;
+  gap: 10px;
+  background: #1d1f27;
+}
+#transfer-settings header { justify-content: space-between; border-bottom: 1px solid #424753; }
+#transfer-settings footer { justify-content: flex-end; border-top: 1px solid #424753; }
+#transfer-settings h2, #transfer-settings h3 {
+  font: 600 19px/1.4 "Space Grotesk", sans-serif;
+  margin: 0;
+}
+#transfer-settings h3 { font-size: 17px; margin-bottom: 4px; }
+#transfer-settings button, #transfer-settings input[type="number"], #transfer-settings select {
+  font: inherit;
+  padding: 7px 10px;
+  background: #11131a;
+  border: 1px solid #424753;
+  color: inherit;
+  border-radius: 6px;
+}
+#transfer-settings button:hover { background: #32353c; }
+#transfer-settings button:focus-visible, #transfer-settings input:focus-visible, #transfer-settings select:focus-visible {
+  outline: 2px solid #649aff;
+  outline-offset: 2px;
+}
+#transfer-settings #close-settings {
+  font-size: 23px;
+  line-height: 1;
+  background: transparent;
+  border: 0;
+}
+#transfer-settings button[type="submit"] {
+  background: #4f8cff;
+  border-color: #4f8cff;
+  color: #091526;
+  font-weight: 500;
+  min-width: 84px;
+}
+#transfer-settings button[type="submit"]:hover { background: #afc6ff; }
+#transfer-settings :disabled { opacity: .55; }
+#transfer-settings .settings-layout {
+  display: grid;
+  grid-template-columns: 186px minmax(0, 1fr);
+  min-height: 0;
+  height: min(460px, 68vh);
+}
+#transfer-settings nav {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 16px 10px;
+  background: #15171f;
+  border-right: 1px solid #424753;
+}
+#transfer-settings nav button {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 10px;
+  border-color: transparent;
+  color: #c2c6d6;
+  background: transparent;
+  text-align: left;
+}
+#transfer-settings nav button[aria-pressed="true"] {
+  border-color: #4f8cff66;
+  background: #4f8cff1a;
+  color: #afc6ff;
+}
+#transfer-settings nav span { font-size: 18px; }
+#transfer-settings .settings-panels { padding: 20px 24px; overflow-y: auto; }
+#transfer-settings .setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 22px;
+  padding: 15px 0;
+}
+#transfer-settings .setting-row + .setting-row { border-top: 1px solid #32353c; }
+#transfer-settings .setting-copy label { font-weight: 500; }
+#transfer-settings .setting-copy p, #transfer-settings #download-folder, #transfer-settings output {
+  font-size: 13px;
+  color: #c2c6d6;
+  margin: 4px 0 0;
+}
+#transfer-settings .setting-control { display: flex; gap: 8px; flex-shrink: 0; }
+#transfer-settings #settings-general .setting-control { flex-wrap: wrap; justify-content: flex-end; }
+#transfer-settings #settings-general .setting-row { flex-wrap: wrap; gap: 12px; }
+#transfer-settings input[type="number"] { width: 88px; font-variant-numeric: tabular-nums; }
+#transfer-settings input[type="checkbox"] {
+  appearance: none;
+  width: 38px;
+  height: 22px;
+  padding: 3px;
+  border-radius: 16px;
+  border: 0;
+  background: #424753;
+  cursor: pointer;
+}
+#transfer-settings input[type="checkbox"]::before {
+  display: block;
+  width: 16px;
+  height: 16px;
+  content: "";
+  background: #fff;
+  border-radius: 50%;
+}
+#transfer-settings input[type="checkbox"]:checked { background: #4f8cff; }
+#transfer-settings input[type="checkbox"]:checked::before { transform: translateX(16px); }
+#transfer-settings #download-folder, #transfer-settings output {
+  display: block;
+  overflow-wrap: anywhere;
+  background: #11131a;
+  border-radius: 6px;
+  padding: 8px 12px;
+  margin: -4px 0 4px;
+}
+#transfer-settings #download-folder { font-family: "Space Mono", monospace; }
+#transfer-settings footer p { margin: 0 auto 0 0; font-size: 13px; color: #ffb4ab; }
+@media (max-width: 760px) {
+  #transfer-settings .settings-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  #transfer-settings nav { flex-direction: row; overflow-x: auto; padding: 8px; border-right: none; }
+  #transfer-settings .setting-row { flex-wrap: wrap; gap: 10px; }
+}

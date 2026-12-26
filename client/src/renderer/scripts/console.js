@@ -1,5 +1,6 @@
 (() => {
   const api = window.terminalApi;
+  const { t, initialize } = window.serverFileHubI18n;
   const form = document.getElementById('login');
   const status = document.getElementById('status');
   const container = document.getElementById('terminal');
@@ -22,9 +23,10 @@
   }
 
   api.onInfo(info => {
+    initialize(info.language, info.messages);
     linux = info.platform === 'linux';
     document.getElementById('host').textContent = info.host;
-    document.getElementById('shell-name').textContent = linux ? 'Linux console' : 'Windows PowerShell';
+    document.getElementById('shell-name').textContent = linux ? t('Linux console') : 'Windows PowerShell';
     document.getElementById('linux-fields').hidden = !linux;
     form.elements.username.disabled = !linux;
     form.elements.userPassword.disabled = !linux;
@@ -62,7 +64,7 @@
 
   api.onOutput(data => terminal?.write(data));
   api.onStatus(({ state, text, remembered }) => {
-    status.textContent = text;
+    status.textContent = t(text);
     status.dataset.state = state;
     if (state === 'limit') return;
     ready = state === 'ready';

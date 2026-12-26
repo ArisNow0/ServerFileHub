@@ -1,6 +1,7 @@
 const fs = require('node:fs/promises');
 const osPath = require('node:path');
 const { randomUUID } = require('node:crypto');
+const { translateFor } = require('./locales');
 const { constants } = require('node:fs');
 const { defaults } = require('./transferSettings');
 const { uploadResumable, deleteSession, newResume } = require('./resumeClient');
@@ -78,6 +79,7 @@ function createTransferManager({
   logger = console
 }) {
   const records = new Map();
+  const t = (key, values) => translateFor(getSettings().language, key, values);
   const queue = [];
   const active = new Map();
   const dragCompletions = new Map();
@@ -364,7 +366,7 @@ function createTransferManager({
     if (!dialog) throw new Error('The system file dialog is unavailable.');
     const window = getMainWindow();
     const selection = await dialog.showOpenDialog(window, {
-      title: 'Choose files to upload',
+      title: t('Choose files to upload'),
       properties: ['openFile', 'multiSelections']
     });
     if (selection.canceled || !selection.filePaths.length) {
@@ -383,15 +385,15 @@ function createTransferManager({
     let policy = getSettings().collision;
     if (policy === 'ask') {
       const { response } = await dialog.showMessageBox(getMainWindow(), {
-        type: 'warning', title: 'File already exists', message: name,
-        detail: location, buttons: ['Skip', 'Rename', 'Overwrite…'], defaultId: 0, cancelId: 0
+        type: 'warning', title: t('File already exists'), message: name,
+        detail: location, buttons: [t('Skip'), t('Rename'), t('Overwrite…')], defaultId: 0, cancelId: 0
       });
       policy = ['skip', 'rename', 'overwrite'][response];
     }
     if (policy === 'overwrite') {
       const { response } = await dialog.showMessageBox(getMainWindow(), {
-        type: 'warning', title: 'Confirm overwrite', message: `Replace ${name}?`,
-        detail: location, buttons: ['Cancel', 'Overwrite'], defaultId: 0, cancelId: 0
+        type: 'warning', title: t('Confirm overwrite'), message: t('Replace {name}?', { name }),
+        detail: location, buttons: [t('Cancel'), t('Overwrite')], defaultId: 0, cancelId: 0
       });
       if (response !== 1) policy = 'skip';
     }
@@ -431,7 +433,7 @@ function createTransferManager({
         const settings = getSettings();
         const limit = Math.min(settings.maxUploadBytes || Infinity, getServerLimit() || Infinity);
         if (stat.size > limit) {
-          throw Object.assign(new Error(`File exceeds the upload limit of ${limit} bytes.`), { kind: 'size_limit' });
+          throw Object.assign(new Error(t('File exceeds the upload limit of {limit} bytes.', { limit })), { kind: 'size_limit' });
         }
         const previous = checkpoints.get(current.id);
         let remoteName = previous ? osPath.posix.basename(previous.serverPath) : name;
@@ -541,7 +543,7 @@ function createTransferManager({
         if (signal.aborted) throw Object.assign(new Error(), { kind: 'cancelled' });
         if (!saveSelection) {
           const defaultPath = osPath.join(getSettings().downloadDirectory || getDownloadsPath(), safeDownloadName(name));
-          saveSelection = await dialog.showSaveDialog(getMainWindow(), { title: `Save ${name}`, defaultPath });
+          saveSelection = await dialog.showSaveDialog(getMainWindow(), { title: t('Save {name}', { name }), defaultPath });
         }
         if (signal.aborted || saveSelection.canceled || !saveSelection.filePath) {
           throw Object.assign(new Error(), { kind: 'cancelled' });
@@ -676,7 +678,9 @@ function createTransferManager({
       const settings = getSettings();
       if (entry.direction === 'upload') {
         const limit = Math.min(settings.maxUploadBytes || Infinity, getServerLimit() || Infinity);
-        if (entry.size > limit) throw Object.assign(new Error(`File exceeds the upload limit of ${limit} bytes.`), { kind: 'size_limit' });
+        if (entry.size > limit) {
+          throw Object.assign(new Error(t('File exceeds the upload limit of {limit} bytes.', { limit })), { kind: 'size_limit' });
+        }
         await uploadResumable({ connection, resume: entry, signal, onProgress,
           checkpoint: () => checkpoint(record, entry), bytesPerSecond: settings.uploadRate });
       } else {
@@ -684,8 +688,8 @@ function createTransferManager({
         if (info.type !== 'file' || info.size !== entry.size) throw Object.assign(new Error(), { kind: 'changed' });
         if (entry.overwrite) {
           const { response } = await dialog.showMessageBox(getMainWindow(), {
-            type: 'warning', title: 'Confirm overwrite', message: `Replace ${record.name}?`,
-            detail: entry.localPath, buttons: ['Cancel', 'Overwrite'], defaultId: 0, cancelId: 0
+            type: 'warning', title: t('Confirm overwrite'), message: t('Replace {name}?', { name: record.name }),
+            detail: entry.localPath, buttons: [t('Cancel'), t('Overwrite')], defaultId: 0, cancelId: 0
           });
           if (response !== 1 || signal.aborted) throw Object.assign(new Error(), { kind: 'cancelled' });
         }

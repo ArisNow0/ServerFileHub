@@ -4,6 +4,8 @@ const fs = require('node:fs/promises');
 const { createDragFiles } = require('./dragFiles');
 const { createWindowsClipboard } = require('./windowsClipboard');
 const { createConsoleWindows } = require('./consoleWindows');
+const { catalogFor, translateFor, languages } = require('./locales');
+const { repository, version, checkForUpdates } = require('./releases');
 const {
   copyFile: copyServerFile,
   createDirectory: createServerDirectory,
@@ -165,16 +167,17 @@ function registerIpc(connectionStore, {
   transferSettings,
   journal,
   confirmDelete: confirmDeletion = async ({ count, containsDirectories }) => {
+    const t = translateFor.bind(null, appState.getSnapshot().language);
     const { response } = await require('electron').dialog.showMessageBox(getMainWindow(), {
       type: 'warning',
-      buttons: ['Delete', 'Cancel'],
+      buttons: [t('Delete'), t('Cancel')],
       defaultId: 1,
       cancelId: 1,
-      title: count === 1 ? 'Delete item?' : 'Delete items?',
-      message: `Delete ${count} selected ${count === 1 ? 'item' : 'items'}?`,
-      detail: containsDirectories
+      title: t(count === 1 ? 'Delete item?' : 'Delete items?'),
+      message: t(count === 1 ? 'Delete 1 selected item?' : 'Delete {count} selected items?', { count }),
+      detail: t(containsDirectories
         ? 'Selected folders and all of their contents will be permanently deleted.'
-        : 'This operation cannot be undone.'
+        : 'This operation cannot be undone.')
     });
     return response === 0;
   },
@@ -184,7 +187,7 @@ function registerIpc(connectionStore, {
   logger = console
 }) {
   let activeConnection = null;
-  const consoles = createConsoleWindows(ipcMain, () => activeConnection);
+  const consoles = createConsoleWindows(ipcMain, () => activeConnection, () => appState.getSnapshot().language);
   let search = null;
   const searchClient = randomUUID();
   if (windowsClipboard === undefined && process.platform === 'win32') {
@@ -369,6 +372,7 @@ function registerIpc(connectionStore, {
   }
 
   const getSettings = () => transferSettings?.get() || defaults;
+  if (getSettings().language) appState.update({ language: getSettings().language });
   const getServerLimit = () => appState.getSnapshot().serverInfo?.maxUploadSize || 0;
   const transferManager = createTransferManager({
     journal,
@@ -580,6 +584,14 @@ function registerIpc(connectionStore, {
   }
 
   handle('app:get-state', () => appState.getSnapshot());
+  handle('app:get-translations', () => ({
+    messages: catalogFor(appState.getSnapshot().language),
+    languages,
+    version
+  }));
+  handle('app:check-updates', () => checkForUpdates());
+  handle('app:open-repository', () => require('electron').shell.openExternal(repository));
+  handle('app:open-releases', () => require('electron').shell.openExternal(repository + '/releases'));
   handle('console:open', () => {
     requireActiveConnection();
     consoles.open(appState.getSnapshot().serverInfo);
@@ -1061,11 +1073,12 @@ function registerIpc(connectionStore, {
       names.add(name);
     }
     if (conflicts.size) {
+      const t = translateFor.bind(null, appState.getSnapshot().language);
       const { response } = await dialog.showMessageBox(getMainWindow(), {
-        type: 'warning', title: `${action} conflict`,
-        message: 'These names already exist or occur more than once in the selection.',
+        type: 'warning', title: t(`${action} conflict`),
+        message: t('These names already exist or occur more than once in the selection.'),
         detail: [...conflicts].join('\n'),
-        buttons: accepted.length ? ['Cancel', `${action} remaining items`] : ['Cancel'],
+        buttons: accepted.length ? [t('Cancel'), t(`${action} remaining items`)] : [t('Cancel')],
         defaultId: 0, cancelId: 0
       });
       if (response !== 1) return [];
@@ -1100,7 +1113,8 @@ function registerIpc(connectionStore, {
   });
   handle('settings:choose-directory', async () => {
     const selection = await dialog.showOpenDialog(getMainWindow(), {
-      title: 'Default download directory', properties: ['openDirectory', 'createDirectory']
+      title: translateFor(appState.getSnapshot().language, 'Default download directory'),
+      properties: ['openDirectory', 'createDirectory']
     });
     if (selection.canceled) return null;
     const folder = selection.filePaths[0];
@@ -1111,11 +1125,13 @@ function registerIpc(connectionStore, {
   handle('settings:save', async (_event, values) => {
     validateRequestObject(values, [...Object.keys(defaults), 'directoryAction']);
     const { directoryAction, ...settings } = values;
+    settings.language ??= getSettings().language;
     if (Object.hasOwn(settings, 'downloadDirectory') || !['keep', 'reset', 'choose'].includes(directoryAction)
         || (directoryAction === 'choose' && !chosenDirectory)) invalidFileRequest();
     settings.downloadDirectory = directoryAction === 'choose' ? chosenDirectory
       : directoryAction === 'reset' ? null : getSettings().downloadDirectory;
     await transferSettings.save(settings);
+    if (settings.language !== appState.getSnapshot().language) appState.update({ language: settings.language });
     chosenDirectory = null;
     transferManager.applySettings();
     return settingsSnapshot();

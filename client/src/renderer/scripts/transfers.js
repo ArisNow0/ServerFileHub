@@ -1,4 +1,5 @@
 (() => {
+  const { t } = window.serverFileHubI18n;
   let transfers = [];
   let currentFilter = 'all';
   const directionFilter = document.getElementById('transfer-direction');
@@ -24,11 +25,11 @@
     const date = new Date(value);
     return Number.isNaN(date.getTime())
       ? '—'
-      : new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'medium' }).format(date);
+      : new Intl.DateTimeFormat(document.documentElement.lang, { dateStyle: 'short', timeStyle: 'medium' }).format(date);
   }
 
   function statusLabel(status) {
-    return ({
+    return t(({
       queued: 'Queued',
       preparing: 'Preparing',
       interrupted: 'Interrupted',
@@ -36,7 +37,7 @@
       completed: 'Completed',
       failed: 'Failed',
       cancelled: 'Cancelled'
-    })[status] || 'Unknown';
+    })[status] || 'Unknown');
   }
 
   function visibleTransfers() {
@@ -56,7 +57,7 @@
       'article',
       'p-gutter-lg rounded-lg bg-dark-surface-container-low border border-dark-outline-variant flex items-center justify-between gap-gutter-xl'
     );
-    const direction = transfer.direction === 'upload' ? 'Upload' : 'Download';
+    const direction = t(transfer.direction === 'upload' ? 'Upload' : 'Download');
     const active = transfer.status === 'active';
     const complete = transfer.status === 'completed';
     const failed = transfer.status === 'failed';
@@ -82,7 +83,7 @@
       element('span', 'text-sm tabular-nums shrink-0', transfer.percent === null ? '—' : `${transfer.percent}%`),
       element('span', 'font-mono text-mono-sm text-dark-on-surface-variant tabular-nums shrink-0',
         transfer.totalBytes === null
-          ? `${formatBytes(transfer.transferredBytes)} transferred`
+          ? t('{size} transferred', { size: formatBytes(transfer.transferredBytes) })
           : `${formatBytes(transfer.transferredBytes)} / ${formatBytes(transfer.totalBytes)}`)
     );
 
@@ -99,7 +100,7 @@
       progress.style.width = '100%';
     } else if (active && transfer.totalBytes === null) {
       progress.classList.add('w-1/3', 'animate-pulse');
-      progress.setAttribute('aria-label', 'Transfer progress is not available');
+      progress.setAttribute('aria-label', t('Transfer progress is not available'));
     } else {
       progress.style.width = '0%';
     }
@@ -110,15 +111,16 @@
     metadata.append(
       element('span', 'font-mono text-mono-sm text-dark-on-surface-variant truncate', pathLabel),
       element('span', `font-body text-body-sm ${failed ? 'text-danger' : 'text-dark-on-surface-variant'} shrink-0`,
-        transfer.retryAt ? `Retry at ${formatTime(transfer.retryAt)}` : statusLabel(transfer.status))
+        transfer.retryAt ? t('Retry at {time}', { time: formatTime(transfer.retryAt) }) : statusLabel(transfer.status))
     );
 
     const timing = element('div', 'flex items-center justify-between gap-gutter-md');
     timing.append(
       element('span', 'font-body text-body-sm text-dark-on-surface-variant',
-        transfer.startedAt ? `Started: ${formatTime(transfer.startedAt)}` : `Queued: ${formatTime(transfer.createdAt)}`),
+        transfer.startedAt ? t('Started: {time}', { time: formatTime(transfer.startedAt) })
+          : t('Queued: {time}', { time: formatTime(transfer.createdAt) })),
       element('span', 'font-body text-body-sm text-dark-on-surface-variant',
-        transfer.finishedAt ? `Finished: ${formatTime(transfer.finishedAt)}` : '')
+        transfer.finishedAt ? t('Finished: {time}', { time: formatTime(transfer.finishedAt) }) : '')
     );
 
     details.append(heading, progressTrack, metadata, timing);
@@ -126,11 +128,11 @@
       details.append(element(
         'span',
         'font-mono text-mono-sm text-dark-on-surface-variant tabular-nums',
-        `${formatBytes(transfer.speedBytesPerSecond)}/s${transfer.remainingSeconds === null ? '' : ' • ' + transfer.remainingSeconds + ' s left'}`
+        `${formatBytes(transfer.speedBytesPerSecond)}/s${transfer.remainingSeconds === null ? '' : ' • ' + t('{count} s left', { count: transfer.remainingSeconds })}`
       ));
     }
     if (transfer.attempts > 1 || transfer.retryAt) {
-      const attempt = element('span', 'text-sm text-dark-on-surface-variant', `Attempt ${transfer.attempts}`);
+      const attempt = element('span', 'text-sm text-dark-on-surface-variant', t('Attempt {count}', { count: transfer.attempts }));
       if (transfer.retryAt) {
         const timer = element('span', '', '');
         timer.dataset.retryAt = transfer.retryAt;
@@ -139,7 +141,7 @@
       details.append(attempt);
     }
     if (transfer.error) {
-      details.append(element('span', 'font-body text-body-sm text-danger', transfer.error));
+      details.append(element('span', 'font-body text-body-sm text-danger', t(transfer.error)));
     }
 
     const content = element('div', 'flex items-center gap-gutter-md min-w-0 flex-1');
@@ -148,7 +150,7 @@
 
     if (running(transfer) || transfer.status === 'interrupted') {
       if (transfer.canResume) {
-        const resume = element('button', 'px-3 py-1 rounded-md bg-accent text-on-accent', 'Resume');
+        const resume = element('button', 'px-3 py-1 rounded-md bg-accent text-on-accent', t('Resume'));
         resume.type = 'button';
         resume.dataset.transferAction = 'resume';
         resume.dataset.id = transfer.id;
@@ -165,12 +167,12 @@
       cancel.dataset.transferAction = 'cancel';
       cancel.dataset.id = transfer.id;
       cancel.disabled = cancelling.has(transfer.id);
-      cancel.setAttribute('aria-label', `Cancel ${direction.toLowerCase()} of ${transfer.name}`);
+      cancel.setAttribute('aria-label', t('Cancel {direction} of {name}', { direction: direction.toLowerCase(), name: transfer.name }));
       card.append(cancel);
     } else {
       for (const action of transfer.canRetry ? ['retry', 'remove'] : ['remove']) {
         const button = element('button', 'px-3 py-1 rounded-md border border-dark-outline-variant hover:bg-dark-surface-container-high',
-          action === 'retry' ? 'Retry' : 'Remove');
+          t(action === 'retry' ? 'Retry' : 'Remove'));
         button.type = 'button';
         button.dataset.transferAction = action;
         button.dataset.id = transfer.id;
@@ -191,7 +193,7 @@
     for (const tab of document.querySelectorAll('.filter-tab')) {
       const filter = tab.dataset.filter;
       const label = filter[0].toUpperCase() + filter.slice(1);
-      tab.textContent = `${label} (${counts[filter] ?? 0})`;
+      tab.textContent = `${t(label)} (${counts[filter] ?? 0})`;
     }
   }
 
@@ -209,20 +211,23 @@
     if (total && jobs.every(job => job.totalBytes !== null)) progress.value = 100 * bytes / total;
     else progress.removeAttribute('value');
     if (!active.length) {
-      summary.textContent = jobs.length ? `${jobs.length} waiting or preparing` : 'No active transfers';
+      summary.textContent = jobs.length ? t('{count} waiting or preparing', { count: jobs.length }) : t('No active transfers');
     } else if (knownSpeeds.length) {
-      summary.textContent = `${active.length} active • ${formatBytes(knownSpeeds.reduce((sum, speed) => sum + speed, 0))}/s`;
+      summary.textContent = t('{count} active', { count: active.length }) + ' • '
+        + formatBytes(knownSpeeds.reduce((sum, speed) => sum + speed, 0)) + '/s';
     } else {
-      summary.textContent = `${active.length} active`;
+      summary.textContent = t('{count} active', { count: active.length });
     }
-    if (active.length && jobs.length > active.length) summary.textContent += ` • ${jobs.length - active.length} waiting or preparing`;
+    if (active.length && jobs.length > active.length) {
+      summary.textContent += ' • ' + t('{count} waiting or preparing', { count: jobs.length - active.length });
+    }
     if (progress.hasAttribute('value')) summary.textContent += ` • ${Math.floor(progress.value)}%`;
   }
 
   function updateCountdowns() {
     for (const timer of document.querySelectorAll('[data-retry-at]')) {
       const seconds = Math.max(0, Math.ceil((Date.parse(timer.dataset.retryAt) - Date.now()) / 1000));
-      timer.textContent = ` • Retry in ${seconds} s`;
+      timer.textContent = ' • ' + t('Retry in {count} s', { count: seconds });
     }
   }
 
@@ -238,7 +243,7 @@
       empty.append(element(
         'p',
         'font-body text-body-md text-dark-on-surface-variant',
-        transfers.length ? 'No transfers match this filter.' : 'No transfers yet.'
+        t(transfers.length ? 'No transfers match this filter.' : 'No transfers yet.')
       ));
       container.append(empty);
     } else {

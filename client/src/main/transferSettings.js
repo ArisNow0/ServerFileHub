@@ -1,11 +1,12 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
+const { hasLanguage } = require('./locales');
 
 const defaults = Object.freeze({
   maxUploadBytes: 0, maxConcurrent: 2, uploadRate: 0, downloadRate: 0,
   collision: 'ask', retries: 0, retryDelay: 3, historyLimit: 500,
-  notifications: true, downloadDirectory: null
+  notifications: true, downloadDirectory: null, language: 'en'
 });
 
 function validateSettings(data) {
@@ -17,6 +18,7 @@ function validateSettings(data) {
       || !integer(settings.maxConcurrent, 1, 10)
       || !integer(settings.uploadRate, 0, 1024 ** 3)
       || !integer(settings.downloadRate, 0, 1024 ** 3)
+      || !hasLanguage(settings.language)
       || !['ask', 'skip', 'rename', 'overwrite'].includes(settings.collision)
       || !integer(settings.retries, 0, 10) || !integer(settings.retryDelay, 1, 300)
       || !integer(settings.historyLimit, 1, 1000) || typeof settings.notifications !== 'boolean'
@@ -32,7 +34,9 @@ async function createTransferSettings(userData) {
   let current = defaults;
   if (filename) {
     try {
-      current = validateSettings(JSON.parse(await fs.readFile(filename, 'utf8')));
+      const saved = JSON.parse(await fs.readFile(filename, 'utf8'));
+      if (typeof saved?.language === 'string' && !hasLanguage(saved.language)) saved.language = defaults.language;
+      current = validateSettings(saved);
     } catch (error) {
       if (error.code && error.code !== 'ENOENT') throw error;
     }

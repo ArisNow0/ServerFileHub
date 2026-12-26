@@ -13,9 +13,11 @@ function createDragFiles({ root, transfers, getConnection, now = Date.now, logge
   const entries = new Map();
   const pending = new Set();
   const protectedFolders = new Set();
-  const icon = () => require('electron').nativeImage.createFromPath(
-    path.join(__dirname, '../../../logo.png')
-  ).resize({ width: 32, height: 32 });
+  const icon = () => {
+    const { app, nativeImage } = require('electron');
+    const folder = app.isPackaged ? process.resourcesPath : path.join(__dirname, '../../..');
+    return nativeImage.createFromPath(path.join(folder, 'logo.png')).resize({ width: 32, height: 32 });
+  };
 
   async function remove(folder) {
     try {

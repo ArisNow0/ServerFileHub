@@ -147,6 +147,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
     .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
     [hidden] { display: none !important; }
   </style>
+  <link rel="stylesheet" href="../styles/settings.css">
 </head>
 <body class="bg-dark-surface text-dark-on-surface font-body antialiased">
   <div class="min-h-screen flex flex-col bg-dark-surface">
@@ -182,17 +183,23 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
           </div>
         </div>
 
-        <button type="button" data-action="settings" class="w-full flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-md text-dark-on-surface-variant font-label text-label-lg hover:bg-dark-surface-container hover:text-dark-on-surface">
-          <span class="material-symbols-outlined text-[18px]">settings</span>
-          <span>Settings</span>
-        </button>
+        <div>
+          <button type="button" data-action="github" class="w-full flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-md text-dark-on-surface-variant font-label text-label-lg hover:bg-dark-surface-container hover:text-dark-on-surface">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">open_in_new</span>
+            <span>GitHub</span>
+          </button>
+          <button type="button" data-action="settings" class="w-full flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-md text-dark-on-surface-variant font-label text-label-lg hover:bg-dark-surface-container hover:text-dark-on-surface">
+            <span class="material-symbols-outlined text-[18px]">settings</span>
+            <span>Settings</span>
+          </button>
+        </div>
       </aside>
 
       <!-- Main Connection Form -->
       <main class="flex-1 p-gutter-xl flex flex-col items-center justify-center bg-dark-surface">
         <div class="w-full max-w-xl flex flex-col gap-gutter-xl">
           <div class="flex flex-col gap-gutter-xs">
-            <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-dark-on-surface">Connect to Ubuntu Server</h1>
+            <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-dark-on-surface">Connect to server</h1>
           </div>
 
           <!-- Form Card -->
@@ -249,6 +256,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
     </div>
   </div>
 
+  <script src="../scripts/i18n.js"></script>
   <script src="../scripts/common.js"></script>
   <script src="../scripts/connection.js"></script>
 
