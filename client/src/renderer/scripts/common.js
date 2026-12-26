@@ -23,6 +23,7 @@
   let pageKey = null;
   let navigationPending = false;
   let appStateEventsRegistered = false;
+  let transferEventsRegistered = false;
   let routeHandlerRegistered = false;
   let noticeTimer;
 
@@ -100,6 +101,30 @@
     }
   }
 
+  function updateTransferCount(transfers) {
+    if (!Array.isArray(transfers)) return;
+    const activeCount = transfers.filter((transfer) => transfer
+      && ['queued', 'active'].includes(transfer.status)).length;
+    for (const badge of document.querySelectorAll('[data-transfer-count]')) {
+      badge.textContent = String(activeCount);
+      badge.setAttribute('aria-label', `${activeCount} active transfers`);
+    }
+  }
+
+  function subscribeTransferCount() {
+    if (transferEventsRegistered || !document.querySelector('[data-transfer-count]')) return;
+    transferEventsRegistered = true;
+    window.serverFileHub.onTransfersChanged(updateTransferCount);
+    window.serverFileHub.getTransfers()
+      .then(updateTransferCount)
+      .catch(() => {
+        for (const badge of document.querySelectorAll('[data-transfer-count]')) {
+          badge.textContent = '!';
+          badge.setAttribute('aria-label', 'Transfer status unavailable');
+        }
+      });
+  }
+
   async function navigate(page) {
     if (!pages[page] || navigationPending) return;
     if (page === state.currentPage && page === pageKey) return;
@@ -131,6 +156,8 @@
       await navigate('connection');
       return { status: state, active: false };
     }
+
+    subscribeTransferCount();
 
     if (!routeHandlerRegistered) {
       document.addEventListener('click', async (event) => {

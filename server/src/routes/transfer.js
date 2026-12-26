@@ -6,7 +6,7 @@ function asyncRoute(handler) {
   return (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
 }
 
-function createTransferRouter(rootDir, maxUploadSize = 1073741824) {
+function createTransferRouter(rootDir, maxUploadSize = 10737418240) {
   const router = express.Router();
 
   router.post('/upload', asyncRoute(async (req, res) => {

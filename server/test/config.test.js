@@ -20,7 +20,7 @@ test('reads settings from an env file', () => {
   assert.equal(result.rootDir, path.resolve(directory));
   assert.equal(result.nodeEnv, 'test');
   assert.equal(result.apiToken, 'test-secret');
-  assert.equal(result.maxUploadSize, 1073741824);
+  assert.equal(result.maxUploadSize, 10737418240);
 });
 
 test('uses defaults and respects environment overrides', () => {

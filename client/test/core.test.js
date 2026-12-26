@@ -85,7 +85,13 @@ test('main window and preload keep Electron security boundaries', async () => {
     'deleteFiles(items)',
     'copyFiles(sourcePaths, destinationDirectory)',
     'moveFiles(sourcePaths, destinationDirectory)',
-    'copyFilePath(filePath)'
+    'copyFilePath(filePath)',
+    'startUpload(directoryPath)',
+    'startDownloads(filePaths)',
+    'getTransfers()',
+    'cancelTransfer(id)',
+    'clearCompletedTransfers()',
+    'onTransfersChanged(callback)'
   ]) {
     assert.ok(preloadSource.includes(method), `missing explicit Preload method ${method}`);
   }
@@ -121,6 +127,10 @@ test('integrated pages preserve their styles and use only local navigation and e
     assert.doesNotMatch(integrated, /Windows 11 Custom Titlebar/);
     assert.doesNotMatch(integrated, /\bon[a-z]+\s*=/i, `${pageName} contains inline event handlers`);
     assert.doesNotMatch(integrated, /unsafe-eval/i, `${pageName} permits eval`);
+    assert.doesNotMatch(integrated, /Upload and download are not available in this stage/);
+    if (pageName !== 'serverfilehub_connection.html') {
+      assert.match(integrated, /data-transfer-count/);
+    }
 
     const scriptSources = [...integrated.matchAll(/<script src="([^"]+)"/gi)].map((match) => match[1]);
     const expectedScripts = pageName === 'serverfilehub_files.html'
@@ -141,9 +151,11 @@ test('integrated pages preserve their styles and use only local navigation and e
   assert.equal((sharedScript.match(/document\.addEventListener\('click'/g) || []).length, 1);
   assert.match(sharedScript, /routeHandlerRegistered/);
   assert.match(sharedScript, /appStateEventsRegistered/);
+  assert.match(sharedScript, /onTransfersChanged\(updateTransferCount\)/);
 
   const filesScript = await fs.readFile(path.join(scriptsDirectory, 'files.js'), 'utf8');
   assert.match(filesScript, /window\.serverFileHub\.listFiles\(directoryPath\)/);
+  assert.doesNotMatch(filesScript, /Download is not implemented in this stage/);
   const selectionHandler = filesScript.match(/function selectFromElement\(element, event\) \{([\s\S]*?)\n  \}/)?.[1];
   assert.ok(selectionHandler);
   assert.match(selectionHandler, /updateSelectionView\(\)/);
@@ -158,4 +170,10 @@ test('integrated pages preserve their styles and use only local navigation and e
   assert.doesNotMatch(filesScript, /\bfetch\s*\(|Authorization|localStorage|sessionStorage/);
   assert.doesNotMatch(filesScript, /server\.js|build\.tar\.gz|demo items/);
   assert.match(filesScript, /requestAnimationFrame/);
+
+  const transfersScript = await fs.readFile(path.join(scriptsDirectory, 'transfers.js'), 'utf8');
+  assert.doesNotMatch(transfersScript, /demo transfer|Retry demo|Aggregate speed: 204/);
+  assert.doesNotMatch(transfersScript, /\bfetch\s*\(|Authorization|localStorage|sessionStorage/);
+  assert.match(transfersScript, /window\.serverFileHub\.onTransfersChanged/);
+  assert.match(transfersScript, /textContent = transfer\.name|transfer\.name\)/);
 });

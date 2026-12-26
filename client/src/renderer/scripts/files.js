@@ -18,7 +18,8 @@
     requestId: 0,
     inFlight: new Map(),
     modalOperation: null,
-    operationPending: false
+    operationPending: false,
+    refreshedUploadIds: new Set()
   };
   const sortLabels = {
     name: 'Name',
@@ -358,6 +359,7 @@
     const availability = {
       Open: single && items[0].type === 'directory',
       'Copy Path': single,
+      Download: items.length > 0 && items.every((item) => item.type === 'file'),
       Rename: single && supported,
       Copy: supported,
       Move: supported,
@@ -384,6 +386,7 @@
   }
 
   function operationSubmitLabel() {
+    if (state.modalOperation?.type === 'upload') return 'Choose files';
     if (state.modalOperation?.type === 'copy') return 'Copy';
     if (state.modalOperation?.type === 'move') return 'Move';
     return state.modalOperation?.type === 'rename' ? 'Save' : 'Create';
@@ -395,6 +398,7 @@
       'create-directory': 'New Folder',
       'create-file': 'New File',
       rename: 'Rename',
+      upload: 'Upload files',
       copy: 'Copy items',
       move: 'Move items'
     }[type];
@@ -410,15 +414,18 @@
     const nameInput = document.getElementById('file-operation-name');
     const destinationInput = document.getElementById('file-operation-destination');
     const nameLabel = document.getElementById('file-operation-name-label');
+    const destinationLabel = document.getElementById('file-operation-destination-label');
     document.getElementById('file-operation-title').textContent = title;
 
     const needsName = ['create-directory', 'create-file', 'rename'].includes(type);
     nameField.hidden = !needsName;
-    destinationField.hidden = !['copy', 'move'].includes(type);
+    destinationField.hidden = !['copy', 'move', 'upload'].includes(type);
     nameLabel.textContent = type === 'create-file' ? 'File name' : type === 'rename' ? 'New name' : 'Folder name';
     nameInput.value = type === 'rename' ? item.name : '';
     nameInput.placeholder = type === 'rename' ? item.name : type === 'create-file' ? 'e.g. notes.txt' : 'e.g. backups';
-    destinationInput.value = '';
+    destinationLabel.textContent = type === 'upload' ? 'Upload to server path' : 'Destination server path';
+    destinationInput.value = type === 'upload' ? state.currentPath : '';
+    destinationInput.placeholder = type === 'upload' ? state.currentPath : 'e.g. /backups';
     document.getElementById('file-operation-submit').textContent = operationSubmitLabel();
     modal.hidden = false;
     closeContextMenu();
@@ -436,6 +443,23 @@
   function validateNameInput(value) {
     return typeof value === 'string' && value.length <= 255 && value.trim().length > 0
       && value !== '.' && value !== '..' && !/[\\/\0-\x1f\x7f]/.test(value);
+  }
+
+  function serverParentPath(filePath) {
+    const separator = filePath.lastIndexOf('/');
+    return separator <= 0 ? '/' : filePath.slice(0, separator);
+  }
+
+  function handleTransferSnapshot(transfers) {
+    if (!Array.isArray(transfers)) return;
+    for (const transfer of transfers) {
+      if (!transfer || typeof transfer.id !== 'string') continue;
+      if (transfer.direction !== 'upload' || transfer.status !== 'completed'
+          || state.refreshedUploadIds.has(transfer.id)) continue;
+      if (serverParentPath(transfer.serverPath || '') !== state.currentPath) continue;
+      state.refreshedUploadIds.add(transfer.id);
+      void loadDirectory(state.currentPath);
+    }
   }
 
   async function refreshAfterOperation() {
@@ -542,7 +566,7 @@
     }
 
     let destinationDirectory;
-    if (operation.type === 'copy' || operation.type === 'move') {
+    if (['copy', 'move', 'upload'].includes(operation.type)) {
       try {
         destinationDirectory = model.normalizePath(destinationInput.value);
       } catch {
@@ -550,14 +574,16 @@
         destinationInput.focus();
         return;
       }
-      for (const item of selectedItems()) {
-        if (model.isSameOrDescendant(itemPath(item), model.childPath(destinationDirectory, item.name))) {
-          window.serverFileHubUI.notify(
-            `${item.name}: the destination cannot be the item itself or one of its descendants.`,
-            'error'
-          );
-          destinationInput.focus();
-          return;
+      if (operation.type !== 'upload') {
+        for (const item of selectedItems()) {
+          if (model.isSameOrDescendant(itemPath(item), model.childPath(destinationDirectory, item.name))) {
+            window.serverFileHubUI.notify(
+              `${item.name}: the destination cannot be the item itself or one of its descendants.`,
+              'error'
+            );
+            destinationInput.focus();
+            return;
+          }
         }
       }
     }
@@ -570,6 +596,18 @@
         await window.serverFileHub.createFile(state.currentPath, nameInput.value);
       } else if (operation.type === 'rename') {
         await window.serverFileHub.renameFile(operation.filePath, nameInput.value);
+      } else if (operation.type === 'upload') {
+        const result = await window.serverFileHub.startUpload(destinationDirectory);
+        setOperationBusy(false);
+        closeOperationModal();
+        if (result.cancelled) return;
+        const transfers = await window.serverFileHub.getTransfers();
+        handleTransferSnapshot(transfers);
+        window.serverFileHubUI.notify(
+          `${result.transferIds.length} upload${result.transferIds.length === 1 ? '' : 's'} added to Transfers.`,
+          'success'
+        );
+        return;
       } else {
         setOperationBusy(false);
         closeOperationModal();
@@ -619,6 +657,24 @@
       }
       return;
     }
+    if (command === 'Download') {
+      const filePaths = items
+        .filter((item) => item.type === 'file')
+        .map(itemPath);
+      if (!filePaths.length || filePaths.length !== items.length) return;
+      try {
+        const result = await window.serverFileHub.startDownloads(filePaths);
+        window.serverFileHubUI.notify(
+          result.transferIds.length
+            ? `${result.transferIds.length} download${result.transferIds.length === 1 ? '' : 's'} added to Transfers.`
+            : 'No downloads were started.',
+          result.cancelled ? 'info' : 'success'
+        );
+      } catch (error) {
+        window.serverFileHubUI.notify(error.message || 'Could not start the downloads.', 'error');
+      }
+      return;
+    }
     if (command === 'Rename') {
       if (items.length === 1 && ['file', 'directory'].includes(items[0].type)) {
         openOperationModal('rename', items[0]);
@@ -637,7 +693,7 @@
       }
       return;
     }
-    window.serverFileHubUI.notify('Download is not implemented in this stage.');
+    window.serverFileHubUI.notify('This file action is not available.');
   }
 
   document.addEventListener('click', (event) => {
@@ -676,7 +732,7 @@
           closeOperationModal();
           break;
         case 'upload':
-          window.serverFileHubUI.notify('This file operation is not implemented in this stage.');
+          openOperationModal('upload');
           break;
         case 'select-file':
           selectFromElement(action, event);
@@ -784,6 +840,10 @@
     if (active) {
       setView(state.view);
       void loadDirectory('/');
+      window.serverFileHub.onTransfersChanged(handleTransferSnapshot);
+      void window.serverFileHub.getTransfers().then(handleTransferSnapshot).catch(() => {
+        window.serverFileHubUI.notify('Could not read transfer status.', 'error');
+      });
     }
   }).catch(() => window.serverFileHubUI.notify('Could not verify the active connection.', 'error'));
 })();

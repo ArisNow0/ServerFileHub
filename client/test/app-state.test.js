@@ -8,7 +8,10 @@ function createHarness(t, connectServer, options = {}) {
   const handlers = new Map();
   const loads = [];
   const stateChanges = [];
-  const webContents = {};
+  const transferUpdates = [];
+  const webContents = {
+    send: (channel, value) => transferUpdates.push({ channel, value })
+  };
   const mainWindow = {
     webContents,
     isDestroyed: () => false,
@@ -39,15 +42,21 @@ function createHarness(t, connectServer, options = {}) {
     deleteFile: options.deleteFile,
     copyFile: options.copyFile,
     moveFile: options.moveFile,
+    uploadTransfer: options.uploadTransfer,
+    downloadTransfer: options.downloadTransfer,
+    statServerObject: options.statServerObject,
     confirmDelete: options.confirmDelete,
     clipboardWriteText: options.clipboardWriteText,
+    dialog: options.dialog,
+    getDownloadsPath: options.getDownloadsPath,
+    transferFileSystem: options.transferFileSystem,
     healthCheckIntervalMs: options.healthCheckIntervalMs,
     logger: options.logger || { error() {} }
   });
   t.after(() => controller.stop());
 
   const invoke = (channel, ...args) => handlers.get(channel)({ sender: webContents }, ...args);
-  return { appState, handlers, invoke, loads, stateChanges, mainWindow };
+  return { appState, handlers, invoke, loads, stateChanges, transferUpdates, mainWindow };
 }
 
 function successfulConnection(url) {
@@ -471,4 +480,122 @@ test('Copy Path uses the Main-owned clipboard after validating the server path',
   assert.deepEqual(await harness.invoke('files:copy-path', '\\folder\\file.txt'), { copied: true });
   await assert.rejects(harness.invoke('files:copy-path', '/../outside'), /valid server path/);
   assert.deepEqual(copied, ['/folder/file.txt']);
+});
+
+test('transfer IPC opens Main-owned dialogs and never accepts Renderer local paths', async (t) => {
+  const localPath = path.join('C:\\private', 'selected.txt');
+  const dialogCalls = [];
+  const uploadRequests = [];
+  const harness = createHarness(t, async ({ url }) => successfulConnection(url), {
+    dialog: {
+      showOpenDialog: async (_window, options) => {
+        dialogCalls.push({ type: 'open', options });
+        return { canceled: false, filePaths: [localPath] };
+      },
+      showSaveDialog: async (_window, options) => {
+        dialogCalls.push({ type: 'save', options });
+        return { canceled: true };
+      }
+    },
+    getDownloadsPath: () => 'C:\\Users\\Test\\Downloads',
+    transferFileSystem: {
+      stat: async () => ({ isFile: () => true, size: 7 })
+    },
+    uploadTransfer: async (request) => {
+      uploadRequests.push(request);
+      request.onProgress({ transferredBytes: 7, totalBytes: 7 });
+      return { path: `${request.directoryPath}/selected.txt`, size: 7 };
+    },
+    statServerObject: async ({ filePath }) => ({
+      name: path.posix.basename(filePath),
+      type: 'directory',
+      size: null
+    })
+  });
+  await harness.invoke('connection:connect', {
+    url: 'http://127.0.0.1:3000',
+    token: 'transfer-ipc-token'
+  });
+
+  const started = await harness.invoke('transfers:start-upload', { directoryPath: '/incoming' });
+  await assert.rejects(harness.invoke('transfers:start-upload', {
+    directoryPath: '/incoming',
+    localPath
+  }), /file operation request is invalid/i);
+  await assert.rejects(harness.invoke('transfers:start-download', {
+    filePaths: ['/remote/file.txt'],
+    localPath
+  }), /file operation request is invalid/i);
+
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    const records = await harness.invoke('transfers:get');
+    if (records.some((record) => record.status === 'completed')) break;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  const snapshot = await harness.invoke('transfers:get');
+  assert.equal(snapshot.length, 1);
+  assert.equal(snapshot[0].status, 'completed');
+  assert.equal(Object.hasOwn(snapshot[0], 'localPath'), false);
+  assert.doesNotMatch(JSON.stringify(snapshot), /transfer-ipc-token|C:\\\\private/);
+  assert.equal(started.transferIds.length, 1);
+  assert.equal(dialogCalls.filter((call) => call.type === 'open').length, 1);
+  assert.equal(uploadRequests[0].localPath, localPath);
+  assert.equal(uploadRequests[0].token, 'transfer-ipc-token');
+
+  const folderDownload = await harness.invoke('transfers:start-download', {
+    filePaths: ['/remote/folder']
+  });
+  const folderRecord = (await harness.invoke('transfers:get')).find(
+    (record) => record.id === folderDownload.transferIds[0]
+  );
+  assert.equal(folderRecord.status, 'failed');
+  assert.match(folderRecord.error, /Folders and unsupported objects/);
+  assert.equal(dialogCalls.filter((call) => call.type === 'save').length, 0);
+});
+
+test('an active transfer survives navigation between Files and Transfers', async (t) => {
+  let startUpload;
+  let finishUpload;
+  const started = new Promise((resolve) => { startUpload = resolve; });
+  const localPath = path.join('C:\\private', 'navigation.txt');
+  const harness = createHarness(t, async ({ url }) => successfulConnection(url), {
+    dialog: {
+      showOpenDialog: async () => ({ canceled: false, filePaths: [localPath] })
+    },
+    transferFileSystem: {
+      stat: async () => ({ isFile: () => true, size: 4 })
+    },
+    uploadTransfer: ({ onProgress }) => new Promise((resolve) => {
+      finishUpload = () => {
+        onProgress({ transferredBytes: 4, totalBytes: 4 });
+        resolve({ path: '/navigation.txt', size: 4 });
+      };
+      startUpload();
+    }),
+    healthCheckIntervalMs: 60000
+  });
+
+  await harness.invoke('connection:connect', {
+    url: 'http://127.0.0.1:3000',
+    token: 'navigation-transfer-token'
+  });
+  await harness.invoke('transfers:start-upload', { directoryPath: '/' });
+  await started;
+  assert.equal((await harness.invoke('transfers:get'))[0].status, 'active');
+
+  await harness.invoke('app:navigate', 'transfers');
+  assert.equal(harness.appState.getSnapshot().currentPage, 'transfers');
+  assert.equal((await harness.invoke('transfers:get'))[0].status, 'active');
+  finishUpload();
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    if ((await harness.invoke('transfers:get'))[0].status === 'completed') break;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  await harness.invoke('app:navigate', 'files');
+  assert.equal(harness.appState.getSnapshot().currentPage, 'files');
+  assert.equal((await harness.invoke('transfers:get'))[0].status, 'completed');
+  assert.deepEqual(harness.loads.slice(-2), [
+    'serverfilehub_transfers.html',
+    'serverfilehub_files.html'
+  ]);
 });

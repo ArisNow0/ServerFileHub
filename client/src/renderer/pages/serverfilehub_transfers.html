@@ -183,7 +183,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
                 <span class="material-symbols-outlined text-[18px]">swap_vert</span>
                 <span data-design-text-token="label-lg">Transfers</span>
               </span>
-              <span data-design-text-token="label-sm" class="px-gutter-sm py-0.5 rounded-sm bg-dark-surface-container-high text-dark-on-surface font-label text-label-sm tabular-nums">2</span>
+              <span data-transfer-count data-design-text-token="label-sm" class="px-gutter-sm py-0.5 rounded-sm bg-dark-surface-container-high text-dark-on-surface font-label text-label-sm tabular-nums">0</span>
             </a>
             <a href="serverfilehub_server_overview.html" data-route="overview" class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-md text-dark-on-surface-variant font-label text-label-lg transition-colors duration-state-change hover:bg-dark-surface-container hover:text-dark-on-surface">
               <span class="material-symbols-outlined text-[18px]">monitoring</span>
@@ -219,16 +219,17 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
 
       <!-- Main Transfers Workspace -->
       <main class="flex-1 flex flex-col min-w-0 bg-dark-surface">
-        <div class="px-gutter-xl py-gutter-xs border-b border-warning/40 bg-dark-surface-container text-warning font-body text-body-sm">Demo data only — no real transfers are running or managed here.</div>
+        <div class="px-gutter-xl py-gutter-xs border-b border-dark-outline-variant bg-dark-surface-container text-dark-on-surface-variant font-body text-body-sm">Live upload and download status for this application session.</div>
         <!-- Top Bar -->
         <div class="h-14 px-gutter-xl border-b border-dark-outline-variant flex items-center justify-between gap-gutter-lg shrink-0">
           <div class="flex items-center gap-gutter-lg">
             <h1 data-design-text-token="headline-md" class="font-headline text-headline-md text-dark-on-surface">Transfers</h1>
             <div class="inline-flex rounded-md bg-dark-surface-container border border-dark-outline-variant p-0.5">
-              <button type="button" data-filter="all" class="filter-tab px-gutter-md py-1 rounded-sm bg-dark-surface-container-high text-dark-on-surface font-label text-label-sm">All (5)</button>
-              <button type="button" data-filter="active" class="filter-tab px-gutter-md py-1 rounded-sm text-dark-on-surface-variant font-label text-label-sm hover:text-dark-on-surface">Active (2)</button>
-              <button type="button" data-filter="completed" class="filter-tab px-gutter-md py-1 rounded-sm text-dark-on-surface-variant font-label text-label-sm hover:text-dark-on-surface">Completed (2)</button>
-              <button type="button" data-filter="error" class="filter-tab px-gutter-md py-1 rounded-sm text-dark-on-surface-variant font-label text-label-sm hover:text-dark-on-surface">Errors (1)</button>
+              <button type="button" data-filter="all" class="filter-tab px-gutter-md py-1 rounded-sm bg-dark-surface-container-high text-dark-on-surface font-label text-label-sm">All</button>
+              <button type="button" data-filter="active" class="filter-tab px-gutter-md py-1 rounded-sm text-dark-on-surface-variant font-label text-label-sm hover:text-dark-on-surface">Active</button>
+              <button type="button" data-filter="completed" class="filter-tab px-gutter-md py-1 rounded-sm text-dark-on-surface-variant font-label text-label-sm hover:text-dark-on-surface">Completed</button>
+              <button type="button" data-filter="failed" class="filter-tab px-gutter-md py-1 rounded-sm text-dark-on-surface-variant font-label text-label-sm hover:text-dark-on-surface">Failed</button>
+              <button type="button" data-filter="cancelled" class="filter-tab px-gutter-md py-1 rounded-sm text-dark-on-surface-variant font-label text-label-sm hover:text-dark-on-surface">Cancelled</button>
             </div>
           </div>
 
@@ -243,8 +244,8 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
         </div>
 
         <footer class="h-8 px-gutter-xl border-t border-dark-outline-variant bg-dark-surface-container-low flex items-center justify-between text-dark-on-surface-variant">
-          <span data-design-text-token="body-sm" class="font-body text-body-sm tabular-nums">Aggregate speed: 204.5 MB/s • 2 active transfers</span>
-          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm">Chunked SFTP/HTTPS stream</span>
+          <span id="transfer-summary" data-design-text-token="body-sm" class="font-body text-body-sm tabular-nums">No active transfers</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm">Streamed HTTPS transfers</span>
         </footer>
       </main>
     </div>

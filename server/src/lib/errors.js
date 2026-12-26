@@ -9,11 +9,11 @@ const messages = Object.freeze({
 });
 
 class HttpError extends Error {
-  constructor(status, message) {
+  constructor(status, message, code) {
     const [defaultCode, defaultMessage] = messages[status] ?? messages[500];
     super(message ?? defaultMessage);
     this.status = messages[status] ? status : 500;
-    this.code = defaultCode;
+    this.code = code ?? defaultCode;
   }
 }
 

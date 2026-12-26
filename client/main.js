@@ -1,4 +1,4 @@
-const { app, safeStorage } = require('electron');
+const { app, dialog, safeStorage } = require('electron');
 const path = require('node:path');
 const { createMainWindow } = require('./src/main/window');
 const { registerIpc } = require('./src/main/ipc');
@@ -7,6 +7,8 @@ const { createAppState } = require('./src/main/appState');
 
 let mainWindow = null;
 let ipcController = null;
+let quitAfterTransferShutdown = false;
+let transferShutdown = null;
 const appState = createAppState((snapshot) => {
   try {
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -21,7 +23,9 @@ app.whenReady().then(() => {
   const connectionStore = createConnectionStore(app.getPath('userData'), safeStorage);
   ipcController = registerIpc(connectionStore, {
     appState,
-    getMainWindow: () => mainWindow
+    getMainWindow: () => mainWindow,
+    dialog,
+    getDownloadsPath: () => app.getPath('downloads')
   });
   mainWindow = createMainWindow(appState);
 
@@ -37,6 +41,18 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
 
-app.on('before-quit', () => {
-  ipcController?.stop();
+app.on('before-quit', (event) => {
+  if (quitAfterTransferShutdown || !ipcController) return;
+  event.preventDefault();
+  if (transferShutdown) return;
+
+  transferShutdown = ipcController.stop();
+  transferShutdown.then(() => {
+    quitAfterTransferShutdown = true;
+    app.quit();
+  }).catch((error) => {
+    console.error('Could not stop file transfers cleanly:', error?.name || 'Error');
+    quitAfterTransferShutdown = true;
+    app.quit();
+  });
 });

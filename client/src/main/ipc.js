@@ -5,18 +5,23 @@ const {
   createFile: createServerFile,
   connectToServer,
   deleteFile: deleteServerFile,
+  downloadServerFile,
   listServerDirectory,
   isSameOrDescendantPath,
   moveFile: moveServerFile,
   normalizeDirectoryPath,
   normalizeServerUrl,
-  renameFile: renameServerFile
+  renameFile: renameServerFile,
+  statServerObject,
+  uploadServerFile
 } = require('./serverClient');
 const { PAGE_FILES } = require('./appState');
+const { createTransferManager } = require('./transferManager');
 const pagesDirectory = path.resolve(__dirname, '..', 'renderer', 'pages');
 
 const HEALTH_CHECK_INTERVAL_MS = 15000;
 const MAX_BATCH_SIZE = 500;
+const MAX_TRANSFER_FILES = 100;
 
 function publicConnectionError(error) {
   if (error?.kind === 'authentication') return 'API Token is incorrect.';
@@ -103,6 +108,12 @@ function registerIpc(connectionStore, {
   deleteFile: deleteFileRequest = deleteServerFile,
   copyFile: copyFileRequest = copyServerFile,
   moveFile: moveFileRequest = moveServerFile,
+  uploadTransfer: uploadTransferRequest = uploadServerFile,
+  downloadTransfer: downloadTransferRequest = downloadServerFile,
+  statServerObject: statServerObjectRequest = statServerObject,
+  dialog = null,
+  getDownloadsPath = () => null,
+  transferFileSystem,
   confirmDelete: confirmDeletion = async ({ count, containsDirectories }) => {
     const { response } = await require('electron').dialog.showMessageBox(getMainWindow(), {
       type: 'warning',
@@ -259,6 +270,41 @@ function registerIpc(connectionStore, {
     });
   }
 
+  const transferManager = createTransferManager({
+    getConnection: () => activeConnection,
+    getMainWindow,
+    getDownloadsPath,
+    dialog,
+    uploadFile: uploadTransferRequest,
+    downloadFile: downloadTransferRequest,
+    statObject: statServerObjectRequest,
+    fileSystem: transferFileSystem,
+    onChange(transfers) {
+      const window = getMainWindow();
+      if (!window || window.isDestroyed()) return;
+      try {
+        window.webContents.send('transfers:updated', transfers);
+      } catch (error) {
+        logger.error('[transfers] unable to publish transfer state', {
+          name: error?.name || 'Error'
+        });
+      }
+    },
+    onRequestFailure: updateConnectionAfterFileFailure,
+    logger
+  });
+
+  function validateTransferPaths(input) {
+    if (!Array.isArray(input) || input.length < 1 || input.length > MAX_TRANSFER_FILES) {
+      invalidFileRequest(`Select between 1 and ${MAX_TRANSFER_FILES} files.`);
+    }
+    const paths = input.map((filePath) => validateOperationPath(filePath));
+    if (new Set(paths).size !== paths.length) {
+      invalidFileRequest('The same file cannot be selected more than once.');
+    }
+    return paths;
+  }
+
   async function performFileOperation(channel, operation, request, connection) {
     if (activeConnection !== connection || appState.getSnapshot().connectionStatus !== 'connected') {
       return {
@@ -312,6 +358,7 @@ function registerIpc(connectionStore, {
 
     stopHealthMonitor();
     activeConnection = null;
+    void transferManager.cancelAll();
     appState.update({
       connectionStatus: 'connecting',
       serverInfo: null,
@@ -430,15 +477,17 @@ function registerIpc(connectionStore, {
 
   handle('connection:connect', (_event, config) => connect(config));
 
-  handle('connection:disconnect', () => {
+  handle('connection:disconnect', async () => {
     stopHealthMonitor();
     activeConnection = null;
-    return appState.update({
+    const snapshot = appState.update({
       connectionStatus: 'disconnected',
       serverInfo: null,
       serverUrl: null,
       lastConnectionError: null
     });
+    await transferManager.cancelAll();
+    return snapshot;
   });
 
   handle('connection:get-status', () => {
@@ -647,6 +696,31 @@ function registerIpc(connectionStore, {
     return { copied: true };
   });
 
+  handle('transfers:start-upload', (_event, request) => {
+    validateRequestObject(request, ['directoryPath']);
+    const directoryPath = validateOperationPath(request.directoryPath, true);
+    const connection = requireActiveConnection();
+    return transferManager.startUpload(directoryPath, connection);
+  });
+
+  handle('transfers:start-download', (_event, request) => {
+    validateRequestObject(request, ['filePaths']);
+    const filePaths = validateTransferPaths(request.filePaths);
+    const connection = requireActiveConnection();
+    return transferManager.startDownloads(filePaths, connection);
+  });
+
+  handle('transfers:get', () => transferManager.getSnapshot());
+
+  handle('transfers:cancel', (_event, id) => {
+    if (typeof id !== 'string' || id.length > 128) {
+      invalidFileRequest('Invalid transfer identifier.');
+    }
+    return transferManager.cancel(id);
+  });
+
+  handle('transfers:clear-completed', () => transferManager.clearCompleted());
+
   handle('connections:get-saved', () => connectionStore.getSavedConnections());
 
   handle('connections:save', async (_event, config) => {
@@ -708,8 +782,15 @@ function registerIpc(connectionStore, {
     stop() {
       activeConnection = null;
       stopHealthMonitor();
+      return transferManager.stop();
     }
   });
 }
 
-module.exports = { registerIpc, publicConnectionError, publicFileError, HEALTH_CHECK_INTERVAL_MS };
+module.exports = {
+  registerIpc,
+  publicConnectionError,
+  publicFileError,
+  HEALTH_CHECK_INTERVAL_MS,
+  MAX_TRANSFER_FILES
+};

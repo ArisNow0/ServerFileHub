@@ -187,7 +187,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
                 <span class="material-symbols-outlined text-[18px]">swap_vert</span>
                 <span data-design-text-token="label-lg">Transfers</span>
               </span>
-              <span data-design-text-token="label-sm" class="px-gutter-sm py-0.5 rounded-sm bg-dark-surface-container-high text-dark-on-surface-variant font-label text-label-sm tabular-nums">2</span>
+              <span data-transfer-count data-design-text-token="label-sm" class="px-gutter-sm py-0.5 rounded-sm bg-dark-surface-container-high text-dark-on-surface-variant font-label text-label-sm tabular-nums">0</span>
             </a>
             <a href="serverfilehub_server_overview.html" data-route="overview" class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-md text-dark-on-surface-variant font-label text-label-lg transition-colors duration-state-change hover:bg-dark-surface-container hover:text-dark-on-surface">
               <span class="material-symbols-outlined text-[18px]">monitoring</span>
@@ -224,7 +224,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
 
       <!-- Workspace Area -->
       <main class="flex-1 flex flex-col min-w-0 bg-dark-surface">
-        <div class="px-gutter-xl py-gutter-xs border-b border-warning/40 bg-dark-surface-container text-warning font-body text-body-sm">Live server directory browsing and file operations. Upload and download are not available in this stage.</div>
+        <div class="px-gutter-xl py-gutter-xs border-b border-dark-outline-variant bg-dark-surface-container text-dark-on-surface-variant font-body text-body-sm">Live server directory browsing and file operations. Transfer progress is available on the Transfers page.</div>
         <!-- Top Toolbar -->
         <div class="h-14 px-gutter-xl border-b border-dark-outline-variant flex items-center justify-between gap-gutter-lg shrink-0">
           <!-- Breadcrumbs -->
@@ -309,6 +309,10 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
               <span class="material-symbols-outlined text-[16px] text-dark-on-surface-variant">content_copy</span>
               <span data-design-text-token="body-sm">Copy Path</span>
             </button>
+            <button type="button" data-action="context" data-command="Download" class="w-full px-gutter-md py-gutter-sm text-left flex items-center gap-gutter-sm text-dark-on-surface font-body text-body-sm hover:bg-dark-surface-container-highest">
+              <span class="material-symbols-outlined text-[16px] text-dark-on-surface-variant">download</span>
+              <span data-design-text-token="body-sm">Download</span>
+            </button>
             <button type="button" data-action="context" data-command="Move" class="w-full px-gutter-md py-gutter-sm text-left flex items-center gap-gutter-sm text-dark-on-surface font-body text-body-sm hover:bg-dark-surface-container-highest">
               <span class="material-symbols-outlined text-[16px] text-dark-on-surface-variant">drive_file_move</span>
               <span data-design-text-token="body-sm">Move to…</span>
@@ -352,7 +356,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
         <input id="file-operation-name" type="text" placeholder="e.g. backups" class="w-full px-gutter-md py-gutter-sm rounded-md bg-dark-surface-container border border-dark-outline-variant text-dark-on-surface font-body text-body-md focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none">
       </label>
       <label id="file-operation-destination-field" hidden class="flex flex-col gap-gutter-xs">
-        <span data-design-text-token="label-sm" class="font-label text-label-sm text-dark-on-surface-variant">Destination server path</span>
+        <span id="file-operation-destination-label" data-design-text-token="label-sm" class="font-label text-label-sm text-dark-on-surface-variant">Destination server path</span>
         <input id="file-operation-destination" type="text" placeholder="e.g. /backups" class="w-full px-gutter-md py-gutter-sm rounded-md bg-dark-surface-container border border-dark-outline-variant text-dark-on-surface font-body text-body-md focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none">
         <span data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">Enter a root-relative server directory path.</span>
       </label>

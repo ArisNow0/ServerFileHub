@@ -82,3 +82,9 @@ test('unknown error statuses fall back to the internal error', () => {
   assert.equal(error.status, 500);
   assert.equal(error.code, 'INTERNAL_SERVER_ERROR');
 });
+
+test('HTTP errors may expose a specific safe error code', () => {
+  const error = new HttpError(413, 'Not enough space.', 'INSUFFICIENT_STORAGE');
+  assert.equal(error.status, 413);
+  assert.equal(error.code, 'INSUFFICIENT_STORAGE');
+});

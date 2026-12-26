@@ -1,5 +1,10 @@
 const { setTimeout: delay } = require('node:timers/promises');
+const fs = require('node:fs');
+const fsPromises = require('node:fs/promises');
 const path = require('node:path');
+const { Readable, Transform } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
+const { randomUUID } = require('node:crypto');
 
 const FILE_OPERATION_TIMEOUT_MS = 60000;
 
@@ -210,6 +215,281 @@ function isSameOrDescendantPath(sourcePath, destinationPath) {
     && !path.posix.isAbsolute(relative));
 }
 
+async function statServerObject({ baseUrl, token, filePath, timeoutMs = 8000 }) {
+  const sourcePath = normalizeFilePath(filePath);
+  const query = new URLSearchParams({ path: sourcePath });
+  const body = await requestJson(
+    baseUrl,
+    token,
+    `/api/files/stat?${query.toString()}`,
+    timeoutMs
+  );
+  if (!body || typeof body !== 'object' || Array.isArray(body)
+      || body.name !== path.posix.basename(sourcePath)
+      || !['file', 'directory', 'symlink'].includes(body.type)
+      || (body.size !== null && (!Number.isSafeInteger(body.size) || body.size < 0))) {
+    throw connectionError('api', 'The server returned invalid file information.');
+  }
+  return { name: body.name, type: body.type, size: body.size };
+}
+
+function transferError(kind, message, details = {}) {
+  return Object.assign(connectionError(kind, message), details);
+}
+
+function transferRequestSignal(signal, timeoutMs) {
+  if (!timeoutMs) return { signal };
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  return {
+    signal: signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal,
+    timeoutSignal
+  };
+}
+
+function transferRequestError(error, signal, timeoutSignal) {
+  if (signal?.aborted) return transferError('cancelled', 'The transfer was cancelled.');
+  if (timeoutSignal?.aborted || error?.name === 'TimeoutError') {
+    return transferError('timeout', 'The transfer timed out.');
+  }
+  if (error?.kind) return error;
+  if (error?.cause?.code === 'ECONNREFUSED' || error?.cause?.code === 'ENOTFOUND') {
+    return transferError('connection', 'The server is unavailable or the address is incorrect.');
+  }
+  return transferError('connection', 'The connection was interrupted during the transfer.');
+}
+
+async function transferApiError(response) {
+  let apiCode;
+  try {
+    const body = await response.json();
+    apiCode = typeof body?.error === 'string' ? body.error : undefined;
+  } catch {
+    apiCode = undefined;
+  }
+  if (response.status === 401) {
+    return transferError('authentication', 'Authorization failed.');
+  }
+  return transferError('api', 'The server rejected the transfer.', {
+    status: response.status,
+    apiCode
+  });
+}
+
+function validateTransferFileName(name) {
+  if (typeof name !== 'string' || !name || name === '.' || name === '..'
+      || Buffer.byteLength(name, 'utf8') > 255 || /[\\/\0-\x1f\x7f]/.test(name)) {
+    throw transferError('invalid_name', 'The file name is not supported by the server.');
+  }
+  return name;
+}
+
+function reportTransferProgress(onProgress, transferredBytes, totalBytes) {
+  if (typeof onProgress !== 'function') return;
+  try {
+    onProgress({ transferredBytes, totalBytes });
+  } catch {
+    // Progress reporting must not interrupt the stream.
+  }
+}
+
+async function uploadServerFile({
+  baseUrl,
+  token,
+  localPath,
+  directoryPath,
+  signal,
+  timeoutMs = 0,
+  onProgress
+}) {
+  if (typeof localPath !== 'string' || !localPath || localPath.includes('\0')) {
+    throw transferError('invalid_request', 'The selected local file is invalid.');
+  }
+  if (typeof token !== 'string' || !token) {
+    throw transferError('authentication', 'An API Token is required.');
+  }
+  const targetDirectory = normalizeDirectoryPath(directoryPath);
+  const name = validateTransferFileName(path.basename(localPath));
+  const targetPath = targetDirectory === '/' ? `/${name}` : `${targetDirectory}/${name}`;
+
+  let stat;
+  try {
+    stat = await fsPromises.stat(localPath);
+  } catch (error) {
+    throw transferError('local_read', 'The selected local file could not be read.', {
+      code: error?.code
+    });
+  }
+  if (!stat.isFile() || !Number.isSafeInteger(stat.size)) {
+    throw transferError('local_read', 'The selected path is not a regular file.');
+  }
+
+  const boundary = `----ServerFileHub${randomUUID()}`;
+  const escapedName = name.replace(/(["\\])/g, '\\$1');
+  const prefix = Buffer.from(
+    `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${escapedName}"\r\n`
+      + 'Content-Type: application/octet-stream\r\n\r\n'
+  );
+  const suffix = Buffer.from(`\r\n--${boundary}--\r\n`);
+  const fileStream = fs.createReadStream(localPath);
+  let transferredBytes = 0;
+  const multipartBody = Readable.from((async function* streamFile() {
+    try {
+      yield prefix;
+      for await (const chunk of fileStream) {
+        yield chunk;
+        transferredBytes += chunk.length;
+        reportTransferProgress(onProgress, transferredBytes, stat.size);
+      }
+      yield suffix;
+    } catch (error) {
+      if (error?.code) {
+        throw transferError('local_read', 'The selected local file could not be read.', {
+          code: error.code
+        });
+      }
+      throw error;
+    } finally {
+      fileStream.destroy();
+    }
+  })());
+
+  const requestSignal = transferRequestSignal(signal, timeoutMs);
+  const query = new URLSearchParams({ path: targetDirectory });
+  try {
+    const response = await fetch(
+      `${normalizeServerUrl(baseUrl)}/api/files/upload?${query.toString()}`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': `multipart/form-data; boundary=${boundary}`,
+          'Content-Length': String(prefix.length + stat.size + suffix.length)
+        },
+        body: multipartBody,
+        duplex: 'half',
+        ...(requestSignal.signal ? { signal: requestSignal.signal } : {})
+      }
+    );
+    if (!response.ok) throw await transferApiError(response);
+    let result;
+    try {
+      result = await response.json();
+    } catch {
+      throw transferError('api', 'The server returned an invalid upload response.');
+    }
+    if (!result || typeof result.path !== 'string' || result.path !== targetPath
+        || result.size !== stat.size) {
+      throw transferError('api', 'The server returned an invalid upload response.');
+    }
+    return { path: targetPath, size: stat.size };
+  } catch (error) {
+    throw transferRequestError(error, signal, requestSignal.timeoutSignal);
+  } finally {
+    multipartBody.destroy();
+    fileStream.destroy();
+  }
+}
+
+async function downloadServerFile({
+  baseUrl,
+  token,
+  filePath,
+  localPath,
+  signal,
+  timeoutMs = 0,
+  onProgress
+}) {
+  const sourcePath = normalizeFilePath(filePath);
+  if (typeof localPath !== 'string' || !localPath || localPath.includes('\0')) {
+    throw transferError('invalid_request', 'The selected save location is invalid.');
+  }
+  if (typeof token !== 'string' || !token) {
+    throw transferError('authentication', 'An API Token is required.');
+  }
+
+  const requestSignal = transferRequestSignal(signal, timeoutMs);
+  const query = new URLSearchParams({ path: sourcePath });
+  let output = null;
+  let outputFile = null;
+  try {
+    const response = await fetch(
+      `${normalizeServerUrl(baseUrl)}/api/files/download?${query.toString()}`,
+      {
+        headers: { Authorization: `Bearer ${token}` },
+        ...(requestSignal.signal ? { signal: requestSignal.signal } : {})
+      }
+    );
+    if (!response.ok) throw await transferApiError(response);
+    if (!response.body) throw transferError('api', 'The server returned an empty download stream.');
+
+    const contentLength = response.headers.get('content-length');
+    const parsedLength = contentLength === null ? null : Number(contentLength);
+    const totalBytes = Number.isSafeInteger(parsedLength) && parsedLength >= 0
+      ? parsedLength
+      : null;
+    let transferredBytes = 0;
+    const progressStream = new Transform({
+      transform(chunk, _encoding, callback) {
+        transferredBytes += chunk.length;
+        reportTransferProgress(onProgress, transferredBytes, totalBytes);
+        callback(null, chunk);
+      }
+    });
+    try {
+      outputFile = await fsPromises.open(localPath, 'wx');
+    } catch (error) {
+      if (error?.code === 'ENOSPC') {
+        throw transferError('local_write', 'There is not enough disk space to save the file.', {
+          code: error.code
+        });
+      }
+      throw transferError('local_write', 'The file could not be written to the selected location.', {
+        code: error?.code
+      });
+    }
+    output = outputFile.createWriteStream();
+    await pipeline(
+      Readable.fromWeb(response.body),
+      progressStream,
+      output,
+      ...(requestSignal.signal ? [{ signal: requestSignal.signal }] : [])
+    );
+    return { transferredBytes, totalBytes };
+  } catch (error) {
+    output?.destroy();
+    if (outputFile) {
+      let cleanupFailure = null;
+      try {
+        await outputFile.close();
+      } catch (closeError) {
+        if (closeError?.code !== 'ERR_FILE_CLOSED') cleanupFailure = closeError;
+      }
+      try {
+        await fsPromises.rm(localPath, { force: true });
+      } catch (removeError) {
+        cleanupFailure = cleanupFailure || removeError;
+      }
+      if (cleanupFailure) {
+        throw transferError('local_write', 'An incomplete download could not be removed.', {
+          code: cleanupFailure.code
+        });
+      }
+    }
+    if (error?.code === 'ENOSPC') {
+      throw transferError('local_write', 'There is not enough disk space to save the file.', {
+        code: error.code
+      });
+    }
+    if (['EACCES', 'EPERM', 'EROFS'].includes(error?.code)) {
+      throw transferError('local_write', 'The file could not be written to the selected location.', {
+        code: error.code
+      });
+    }
+    if (error?.kind === 'api' || error?.kind === 'authentication') throw error;
+    throw transferRequestError(error, signal, requestSignal.timeoutSignal);
+  }
+}
+
 async function createFileObject(baseUrl, token, endpoint, directoryPath, name, timeoutMs) {
   const targetPath = operationPathForName(directoryPath, name);
   const body = await requestJson(baseUrl, token, endpoint, timeoutMs, {
@@ -311,6 +591,10 @@ module.exports = {
   deleteFile,
   copyFile,
   moveFile,
+  statServerObject,
+  validateTransferFileName,
+  uploadServerFile,
+  downloadServerFile,
   isSameOrDescendantPath,
   validateFileListResponse,
   requestJson

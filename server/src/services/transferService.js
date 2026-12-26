@@ -14,7 +14,9 @@ function mapFsError(error, missingMessage = 'Объект не найден.') {
   if (error?.code === 'EACCES' || error?.code === 'EPERM') return new HttpError(403, 'Нет доступа к файловому объекту.');
   if (error?.code === 'EEXIST') return new HttpError(409, 'Объект уже существует.');
   if (error?.code === 'ENOTEMPTY') return new HttpError(409, 'Директория не пустая.');
-  if (error?.code === 'ENOSPC') return new HttpError(413, 'Недостаточно места для выполнения операции.');
+  if (error?.code === 'ENOSPC') {
+    return new HttpError(413, 'Недостаточно места для выполнения операции.', 'INSUFFICIENT_STORAGE');
+  }
   if (error?.code === 'EXDEV') return error;
   return new HttpError(500);
 }
@@ -69,7 +71,7 @@ function parseFormidable(req, uploadDir, maxFileSize) {
   });
 }
 
-async function uploadFile(rootDir, directoryInput, req, maxUploadSize = 1073741824) {
+async function uploadFile(rootDir, directoryInput, req, maxUploadSize = 10737418240) {
   const targetDir = resolveTarget(rootDir, directoryInput, { allowRoot: true, allowMissing: false });
   let directoryStat;
   try {
@@ -114,6 +116,8 @@ async function uploadFile(rootDir, directoryInput, req, maxUploadSize = 10737418
     responseSent = true;
     return { path: displayPath(rootDir, finalPath), size: tempStat.size };
   } catch (error) {
+    const diskError = error?.code === 'ENOSPC' ? error : error?.cause;
+    if (diskError?.code === 'ENOSPC') throw mapFsError(diskError);
     if (error?.code === 'ETOOBIG' || error?.code === 'LIMIT_FILE_SIZE' || error?.code === 1009 || error?.httpCode === 413) {
       throw new HttpError(413, 'Размер файла превышает допустимый лимит.');
     }

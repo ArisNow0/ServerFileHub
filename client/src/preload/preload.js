@@ -57,5 +57,26 @@ contextBridge.exposeInMainWorld('serverFileHub', {
   },
   copyFilePath(filePath) {
     return ipcRenderer.invoke('files:copy-path', filePath);
+  },
+  startUpload(directoryPath) {
+    return ipcRenderer.invoke('transfers:start-upload', { directoryPath });
+  },
+  startDownloads(filePaths) {
+    return ipcRenderer.invoke('transfers:start-download', { filePaths });
+  },
+  getTransfers() {
+    return ipcRenderer.invoke('transfers:get');
+  },
+  cancelTransfer(id) {
+    return ipcRenderer.invoke('transfers:cancel', id);
+  },
+  clearCompletedTransfers() {
+    return ipcRenderer.invoke('transfers:clear-completed');
+  },
+  onTransfersChanged(callback) {
+    if (typeof callback !== 'function') throw new TypeError('A transfer state callback is required.');
+    const listener = (_event, transfers) => callback(transfers);
+    ipcRenderer.on('transfers:updated', listener);
+    return () => ipcRenderer.removeListener('transfers:updated', listener);
   }
 });

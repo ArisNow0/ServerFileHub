@@ -14,7 +14,7 @@ function loadConfig({ env = process.env, envFile = path.join(__dirname, '..', '.
   const portText = String(env.PORT ?? '3000').trim();
   const rootDir = (env.ROOT_DIR ?? '').trim();
   const apiToken = String(env.API_TOKEN ?? '').trim();
-  const maxUploadText = String(env.MAX_UPLOAD_SIZE ?? '1073741824').trim();
+  const maxUploadText = String(env.MAX_UPLOAD_SIZE ?? '10737418240').trim();
   const nodeEnv = (env.NODE_ENV ?? 'development').trim();
 
   if (!host) throw new ConfigError('HOST не должен быть пустым.');
