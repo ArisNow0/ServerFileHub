@@ -18,8 +18,10 @@ async function waitFor(check) {
 test('server pointer release moves the selection, blocks self-drops and asks before conflicts', async () => {
   const elements = new Map();
   const rows = new Map();
+  const handles = new Map();
   const moves = [];
   const dialogs = [];
+  let parent;
   const items = [
     { name: 'Archive', type: 'directory' },
     { name: 'a.txt', type: 'file' },
@@ -27,16 +29,23 @@ test('server pointer release moves the selection, blocks self-drops and asks bef
   ];
   function element() {
     return {
-      dataset: {}, events: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} },
+      dataset: {}, events: {}, style: { setProperty() {} }, classList: { add() {}, remove() {}, toggle() {} },
       addEventListener(type, fn) { this.events[type] = fn; },
       setPointerCapture() {}, setAttribute() {}, replaceChildren() { this.child = null; }, contains() { return true; },
       closest() { return this; },
       append(child) {
         this.child = child;
+        if (child.dataset?.parentEntry) parent = child;
         if (child.dataset?.name) rows.set(child.dataset.name, child);
+        if (child.dataset?.dragFile) handles.set(child.dataset.dragFile, child);
       }
     };
   }
+  const breadcrumb = element();
+  let crumb;
+  breadcrumb.append = child => {
+    if (child.dataset.dropDirectory) crumb = child;
+  };
   const document = {
     ...element(),
     body: element(),
@@ -44,7 +53,8 @@ test('server pointer release moves the selection, blocks self-drops and asks bef
       if (!elements.has(id)) elements.set(id, element());
       return elements.get(id);
     },
-    querySelector: element, querySelectorAll: () => [],
+    querySelector: selector => selector === '[aria-label="Breadcrumb"]' ? breadcrumb : element(),
+    querySelectorAll: () => [],
     createElement: element, createDocumentFragment: element,
     elementFromPoint: () => rows.get('Archive')
   };
@@ -57,7 +67,9 @@ test('server pointer release moves the selection, blocks self-drops and asks bef
       getState: () => ({ connectionStatus: 'connected' })
     },
     serverFileHub: {
-      onDragResult() {}, onTransfersChanged() {}, getTransfers: async () => [],
+      onDragResult(fn) { this.dragResult = fn; },
+      onTransfersChanged(fn) { this.update = fn; },
+      getTransfers: async () => [],
       listFiles: async directory => ({ path: directory, items: directory === '/' ? items : [] }),
       moveFiles: async (paths, destination) => {
         moves.push([paths, destination]);
@@ -67,10 +79,21 @@ test('server pointer release moves the selection, blocks self-drops and asks bef
     alert: message => dialogs.push(message)
   };
   const source = await fs.readFile(path.join(__dirname, '../src/renderer/scripts/files.js'), 'utf8');
-  vm.runInNewContext(source, { document, window, Element: Object });
+  vm.runInNewContext(source, { document, window, Element: Object, setTimeout, clearTimeout });
   await waitFor(() => rows.has('b.txt'));
   const browser = document.getElementById('file-browser');
   const row = rows.get('a.txt');
+  const handle = handles.get('/a.txt');
+  const api = window.serverFileHub;
+  const job = { id: 'test', serverPath: '/a.txt', status: 'active', totalBytes: 100, transferredBytes: 50 };
+  api.getTransfers = async () => [job];
+  await api.dragResult('drag:export', { filePaths: ['/a.txt'], transferIds: [job.id] });
+  assert.equal(handle.dataset.exportStatus, 'preparing');
+  assert.match(handle.title, /50%/);
+  api.update([{ ...job, status: 'completed', transferredBytes: 100 }]);
+  assert.equal(handle.dataset.exportStatus, 'ready');
+  await api.dragResult('drag:export', { started: true, filePaths: ['/a.txt'] });
+  assert.equal(handle.dataset.exportStatus, 'idle');
   row.closest = selector => selector === '[data-drag-file]' ? null : row;
   const pointer = { pointerId: 1, button: 0, clientX: 50, clientY: 100, target: row };
   browser.events.pointerdown(pointer);
@@ -79,12 +102,12 @@ test('server pointer release moves the selection, blocks self-drops and asks bef
   document.body.child.remove = () => { document.body.child = null; };
   browser.events.pointercancel();
   assert.equal(document.body.child, null);
-  const drag = name => {
+  const drag = (name, ctrlKey = false) => {
     const row = rows.get(name);
     row.closest = selector => selector === '[data-drag-file]' ? null : row;
     const pointer = { pointerId: 1, button: 0, clientX: 50, clientY: 100, target: row };
     browser.events.pointerdown(pointer);
-    browser.events.pointerup({ ...pointer, clientY: 30 });
+    browser.events.pointerup({ ...pointer, clientY: 30, ctrlKey });
   };
   drag('Archive');
   assert.equal(moves.length, 0);
@@ -99,17 +122,37 @@ test('server pointer release moves the selection, blocks self-drops and asks bef
   assert.match(dialogs[0], /b\.txt/);
   assert.equal(moves.length, 1);
 
-  window.serverFileHub.listFiles = async directory => ({ path: directory, items: [] });
+  window.serverFileHub.listFiles = async directory => ({
+    path: directory, items: directory === '/Archive/docs' ? [items[1], items[2]] : []
+  });
   const click = button => {
     button.closest = selector => selector === '[data-action]' ? button : null;
     document.events.click({ target: button, detail: 1 });
   };
-  click({ dataset: { action: 'navigate-path', path: '/Archive' } });
+  click({ dataset: { action: 'navigate-path', path: '/Archive/docs' } });
   const table = document.getElementById('file-table-body');
-  await waitFor(() => browser.dataset.dropDirectory === '/Archive');
-  const parent = table.child.child.child;
-  assert.equal(parent.dataset.path, '/');
+  await waitFor(() => browser.dataset.dropDirectory === '/Archive/docs');
+  assert.equal(parent.dataset.dropDirectory, '/Archive');
+  document.elementFromPoint = () => parent;
+  drag('a.txt');
+  await waitFor(() => moves.length === 2 && !browser.dataset.dropDisabled);
+  assert.equal(moves[1][0][0], '/Archive/docs/a.txt');
+  assert.equal(moves[1][1], '/Archive');
+  const copies = [];
+  api.copyFiles = async (paths, directory) => {
+    copies.push([paths, directory]);
+    return { results: paths.map(sourcePath => ({ sourcePath, success: true })) };
+  };
+  assert.equal(crumb.dataset.dropDirectory, '/Archive');
+  browser.contains = target => target !== crumb;
+  document.elementFromPoint = () => crumb;
+  drag('b.txt', true);
+  await waitFor(() => copies.length === 1 && !browser.dataset.dropDisabled);
+  assert.equal(copies[0][0][0], '/Archive/docs/b.txt');
+  assert.equal(copies[0][1], '/Archive');
   click(parent);
+  await waitFor(() => browser.dataset.dropDirectory === '/Archive');
+  click(table.child.child.child);
   await waitFor(() => browser.dataset.dropDirectory === '/');
   assert.equal(table.child, null);
 });
@@ -148,6 +191,21 @@ test('preload accepts only trusted file drops and keeps local paths out of the e
   assert.equal(calls[0][1].localPaths[0], 'C:\test\a.txt');
   assert.doesNotMatch(JSON.stringify(reports), /test|a\.txt/);
   assert.equal(Object.keys(api).some(key => /localPath|dropFile|uploadFiles/i.test(key)), false);
+
+  const handle = { dataset: { dragFile: '/archive.zip' } };
+  const row = { getAttribute: () => 'false', querySelector: () => handle };
+  handle.closest = selector => {
+    if (selector === '[data-drag-file]') return handle;
+    return selector === '#file-browser' ? browser : row;
+  };
+  const press = { type: 'pointerdown', button: 0, target: handle, isTrusted: true };
+  handlers.pointerdown({ ...press, button: 2 });
+  handlers.pointerdown({ ...press, isTrusted: false });
+  handlers.pointerdown(press);
+  handlers.dragstart({ ...press, type: 'dragstart', preventDefault() {} });
+  const exports = calls.filter(([channel]) => channel === 'drag:export');
+  assert.deepEqual(exports.map(([, request]) => request.prepareOnly), [true, false]);
+  assert.equal(exports[0][1].filePaths[0], '/archive.zip');
 });
 
 test('native export deduplicates downloads, hands off local files and expires only owned folders', async (t) => {
@@ -183,12 +241,15 @@ test('native export deduplicates downloads, hands off local files and expires on
   const contents = { startDrag: item => handedOff.push(item) };
   const start = files => cache.start(files, connection, contents, () => 'icon');
   const files = ['/a.txt', '/b.txt'];
-  const [first, duplicate] = await Promise.all([start(files), start(files)]);
+  const prepare = () => cache.start(files, connection, null);
+  const [first, duplicate] = await Promise.all([prepare(), start(files)]);
   assert.deepEqual(first, duplicate);
   assert.equal(first.started, false);
   await waitFor(() => transfers.getSnapshot().every(record => record.status === 'completed'));
   assert.equal(downloads, 2);
-  assert.deepEqual(await start(files), { started: true });
+  assert.deepEqual(await prepare(), { ready: true, filePaths: files });
+  assert.equal(handedOff.length, 0);
+  assert.deepEqual(await start(files), { started: true, filePaths: files });
   assert.equal(handedOff.length, 1);
   assert.deepEqual(handedOff[0].files.map(file => path.basename(file)), ['a.txt', 'b.txt']);
   assert.equal(await fs.readFile(handedOff[0].file, 'utf8'), 'data');

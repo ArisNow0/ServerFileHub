@@ -95,6 +95,7 @@ function createDragFiles({ root, transfers, getConnection, now = Date.now, logge
       return prepare(filePath, connection);
     });
     if (batch.every(entry => entry.readyAt)) {
+      if (!contents) return { ready: true, filePaths };
       const files = batch.map(entry => entry.localPath);
       // Keep this call synchronous with the dragstart IPC, before any asynchronous work.
       contents.startDrag({ file: files[0], files, icon: dragIcon() });
@@ -103,10 +104,10 @@ function createDragFiles({ root, transfers, getConnection, now = Date.now, logge
         const time = new Date(now());
         void fs.utimes(entry.folder, time, time).catch(reportError);
       }
-      return { started: true };
+      return { started: true, filePaths };
     }
     const jobs = await Promise.all(batch.map(entry => entry.started));
-    return { started: false, transferIds: jobs.map(job => job.id) };
+    return { started: false, filePaths, transferIds: jobs.map(job => job.id) };
   }
 
   async function stop() {

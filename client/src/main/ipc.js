@@ -859,12 +859,15 @@ function registerIpc(connectionStore, {
 
   handle('drag:export', (event, request) => {
     const connection = requireFilesPage(event);
-    validateRequestObject(request, ['filePaths']);
+    validateRequestObject(request, ['filePaths', 'prepareOnly']);
+    if (request.prepareOnly !== undefined && typeof request.prepareOnly !== 'boolean') {
+      invalidFileRequest();
+    }
     const filePaths = validateTransferPaths(request.filePaths);
     if (!dragFiles || filePaths.some((file, index) => file !== request.filePaths[index])) {
       invalidFileRequest();
     }
-    return dragFiles.start(filePaths, connection, event.sender);
+    return dragFiles.start(filePaths, connection, request.prepareOnly ? null : event.sender);
   });
 
   handle('drag:drop', async (event, request) => {

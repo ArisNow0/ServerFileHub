@@ -29,9 +29,18 @@
       || destination.startsWith(source === '/' ? '/' : `${source}/`);
   }
 
-  function breadcrumbs(directoryPath) {
+  function rootLabel(serverInfo) {
+    const root = serverInfo?.rootDir;
+    if (typeof root !== 'string' || !root) return 'Server';
+    if (root === '/') return serverInfo.platform === 'linux' ? 'Linux' : 'Root';
+    const path = serverInfo.platform === 'win32' ? root.replace(/\\/g, '/') : root;
+    const name = path.replace(/\/+$/, '').split('/').pop();
+    return name || 'Root';
+  }
+
+  function breadcrumbs(directoryPath, serverInfo) {
     const normalized = normalizePath(directoryPath);
-    const result = [{ name: '/', path: '/' }];
+    const result = [{ name: rootLabel(serverInfo), path: '/' }];
     if (normalized === '/') return result;
     let currentPath = '';
     for (const name of normalized.slice(1).split('/')) {
@@ -143,6 +152,12 @@
       : new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(date);
   }
 
+  function renameSelectionEnd(item) {
+    const dot = item.name.lastIndexOf('.');
+    return item.type === 'file' && dot > 0 && dot < item.name.length - 1
+      ? dot : item.name.length;
+  }
+
   function typeLabel(item) {
     if (item.type === 'directory') return 'Folder';
     if (item.type === 'symlink') return 'Symbolic link';
@@ -173,6 +188,7 @@
     selectVisibleItems,
     formatSize,
     formatModified,
+    renameSelectionEnd,
     typeLabel,
     iconFor
   });

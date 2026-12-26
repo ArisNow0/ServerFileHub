@@ -162,10 +162,13 @@ async function downloadFile(rootDir, input, req, res, next) {
   if (stat.isSymbolicLink()) throw new HttpError(403, 'Скачивание символических ссылок запрещено.');
   if (!stat.isFile()) throw new HttpError(400, 'Скачивание директорий не поддерживается.');
 
-  const name = path.basename(target).replace(/[\r\n"]/g, '_');
+  const name = path.basename(target);
+  const fallback = name.replace(/[^\x20-\x7e]|["\\]/g, '_');
+  const encoded = encodeURIComponent(name).replace(/['()*]/g, char =>
+    '%' + char.charCodeAt(0).toString(16).toUpperCase());
   res.setHeader('Content-Type', contentTypeForName(name));
   res.setHeader('Content-Length', stat.size);
-  res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
+  res.setHeader('Content-Disposition', `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`);
 
   let stream;
   try {

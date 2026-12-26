@@ -92,14 +92,42 @@ test('file list rejects HTTP errors and malformed response data', async (t) => {
 });
 
 test('breadcrumbs and child paths represent root-relative server paths', () => {
-  assert.deepEqual(model.breadcrumbs('/'), [{ name: '/', path: '/' }]);
-  assert.deepEqual(model.breadcrumbs('/var/www'), [
-    { name: '/', path: '/' },
+  assert.deepEqual(model.breadcrumbs('/'), [{ name: 'Server', path: '/' }]);
+  assert.deepEqual(model.breadcrumbs('/var/www', { rootDir: '/', platform: 'linux' }), [
+    { name: 'Linux', path: '/' },
     { name: 'var', path: '/var' },
     { name: 'www', path: '/var/www' }
   ]);
   assert.equal(model.childPath('/var', 'www'), '/var/www');
   assert.throws(() => model.childPath('/var', '../outside'), /Invalid file name/);
+});
+
+test('the root label uses the server folder or drive without changing the API path', () => {
+  for (const [platform, rootDir, name] of [
+    ['linux', '/var/', 'var'],
+    ['linux', '/home/ilya/Documents', 'Documents'],
+    ['win32', 'D:\\', 'D:'],
+    ['win32', 'D:\\Data\\Files', 'Files']
+  ]) {
+    assert.deepEqual(model.breadcrumbs('/archive', { platform, rootDir }), [
+      { name, path: '/' },
+      { name: 'archive', path: '/archive' }
+    ]);
+  }
+});
+
+test('rename selects the name before the final extension and keeps dotfiles and folders intact', () => {
+  for (const [name, selected] of [
+    ['photo.png', 'photo'],
+    ['отчёт.txt', 'отчёт'],
+    ['backup.tar.gz', 'backup.tar'],
+    ['.env', '.env'],
+    ['README', 'README'],
+    ['filename.', 'filename.']
+  ]) {
+    assert.equal(name.slice(0, model.renameSelectionEnd({ type: 'file', name })), selected);
+  }
+  assert.equal(model.renameSelectionEnd({ type: 'directory', name: 'folder.1' }), 8);
 });
 
 test('search is case-insensitive and sorting works locally for all columns', () => {

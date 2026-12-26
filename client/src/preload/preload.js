@@ -32,10 +32,12 @@ window.addEventListener('drop', event => {
   }));
 }, true);
 
-window.addEventListener('dragstart', event => {
+function exportFiles(event) {
   const handle = event.target.closest('[data-drag-file]');
   if (!handle) return;
-  event.preventDefault();
+  const prepareOnly = event.type === 'pointerdown';
+  if (prepareOnly && event.button !== 0) return;
+  if (!prepareOnly) event.preventDefault();
   if (!event.isTrusted || !dragListener) return;
   const browser = handle.closest('#file-browser');
   if (!browser || browser.dataset.dropDisabled) return;
@@ -47,8 +49,11 @@ window.addEventListener('dragstart', event => {
     dragListener('drag:export', { error: 'Select files only to drag to Windows.' });
     return;
   }
-  reportDrag('drag:export', ipcRenderer.invoke('drag:export', { filePaths }));
-}, true);
+  reportDrag('drag:export', ipcRenderer.invoke('drag:export', { filePaths, prepareOnly }));
+}
+
+window.addEventListener('pointerdown', exportFiles, true);
+window.addEventListener('dragstart', exportFiles, true);
 
 contextBridge.exposeInMainWorld('serverFileHub', {
   onDragResult(callback) {

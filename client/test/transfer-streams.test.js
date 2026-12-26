@@ -45,6 +45,19 @@ async function createSparseFile(filePath, size) {
   }
 }
 
+test('download preserves arbitrary binary content and Unicode names across formats', async (t) => {
+  const { root, baseUrl, token } = await createTestServer(t);
+  const destination = await fs.mkdtemp(path.join(os.tmpdir(), 'sfh-formats-'));
+  t.after(() => fs.rm(destination, { recursive: true, force: true }));
+  const bytes = Buffer.from([0, 255, 128, 15, 0, 127]);
+  for (const name of ['фото.png', 'архив.zip', 'video.mp4', 'file.unknown', 'README']) {
+    await fs.writeFile(path.join(root, name), bytes);
+    const localPath = path.join(destination, name);
+    await downloadServerFile({ baseUrl, token, filePath: '/' + name, localPath });
+    assert.deepEqual(await fs.readFile(localPath), bytes);
+  }
+});
+
 test('upload and download use streams for large files and report actual byte counts', async (t) => {
   const { root, baseUrl, token } = await createTestServer(t);
   const localRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'sfh-stream-local-'));

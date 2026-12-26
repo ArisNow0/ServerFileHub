@@ -38,7 +38,9 @@
   const cancelDrag = document.getElementById('cancel-drag');
   const browserHelp = document.getElementById('browser-help');
   const dropUploads = new Set();
-  let nativeTransfers = [];
+  const exportHandles = new Map();
+  const exportIndicators = new Map();
+  const nativeTransfers = new Map();
   let dragged = null;
   let dragGhost = null;
   let highlighted = null;
@@ -87,8 +89,8 @@
       exportHandle.draggable = true;
       exportHandle.dataset.dragFile = itemPath(item);
       exportHandle.append(createIcon('desktop_windows', 'text-accent', 'text-[17px]'));
-      exportHandle.title = 'Drag to Windows Explorer or Desktop';
-      exportHandle.setAttribute('aria-label', exportHandle.title);
+      exportHandles.set(exportHandle.dataset.dragFile, exportHandle);
+      paintExportHandle(exportHandle);
     }
     element.tabIndex = 0;
     setItemSelectionAppearance(element, item, grid);
@@ -160,6 +162,7 @@
     button.type = 'button';
     button.dataset.action = 'navigate-path';
     button.dataset.path = parentPath();
+    button.dataset.dropDirectory = button.dataset.path;
     button.dataset.parentEntry = 'true';
     button.className = grid ? 'parent-entry parent-grid' : 'parent-entry';
     button.title = 'Open parent folder';
@@ -177,7 +180,8 @@
   function renderBreadcrumbs() {
     const breadcrumb = document.querySelector('[aria-label="Breadcrumb"]');
     breadcrumb.replaceChildren();
-    const parts = model.breadcrumbs(state.currentPath);
+    const { serverInfo } = window.serverFileHubUI.getState();
+    const parts = model.breadcrumbs(state.currentPath, serverInfo);
     parts.forEach((part, index) => {
       const current = index === parts.length - 1;
       if (index > 0) {
@@ -193,15 +197,18 @@
         label.dataset.designTextToken = 'title-md';
         label.className = 'font-title text-title-md text-dark-on-surface';
         label.textContent = part.name;
+        if (index === 0 && serverInfo?.rootDir) label.title = serverInfo.rootDir;
         breadcrumb.append(label);
       } else {
         const button = document.createElement('button');
         button.type = 'button';
         button.dataset.action = 'navigate-path';
         button.dataset.path = part.path;
+        button.dataset.dropDirectory = part.path;
         button.dataset.designTextToken = 'body-md';
         button.className = 'font-body text-body-md text-dark-on-surface-variant hover:text-dark-on-surface';
         button.textContent = part.name;
+        if (index === 0 && serverInfo?.rootDir) button.title = serverInfo.rootDir;
         breadcrumb.append(button);
       }
     });
@@ -234,6 +241,7 @@
   }
 
   function render() {
+    exportHandles.clear();
     browser.dataset.dropDirectory = state.currentPath;
     const filtered = visibleItems();
     const tbody = document.getElementById('file-table-body');
@@ -891,6 +899,9 @@
     modal.hidden = false;
     closeContextMenu();
     (needsName ? nameInput : destinationInput).focus();
+    if (type === 'rename') {
+      nameInput.setSelectionRange(0, model.renameSelectionEnd(item));
+    }
   }
 
   function closeOperationModal() {
@@ -911,6 +922,38 @@
     return separator <= 0 ? '/' : filePath.slice(0, separator);
   }
 
+  function paintExportHandle(handle) {
+    const indicator = exportIndicators.get(handle.dataset.dragFile);
+    const status = indicator?.status || 'idle';
+    const percent = indicator?.percent;
+    handle.dataset.exportStatus = status;
+    handle.style.setProperty('--export-progress', `${percent || 0}%`);
+    handle.title = {
+      idle: 'Click to prepare for Windows Explorer or Desktop',
+      preparing: `Preparing for Windows${percent == null ? '…' : ' • ' + percent + '%'}`,
+      ready: 'Ready — drag to Windows Explorer or Desktop',
+      failed: 'Preparation failed — drag to retry'
+    }[status];
+    handle.setAttribute('aria-label', handle.title);
+  }
+
+  function setExportIndicator(filePath, status, percent = null) {
+    const previous = exportIndicators.get(filePath);
+    if (previous?.status === status && previous?.percent === percent) return;
+    clearTimeout(previous?.timer);
+    if (status === 'idle') {
+      exportIndicators.delete(filePath);
+    } else {
+      const indicator = { status, percent };
+      if (status === 'ready') {
+        indicator.timer = setTimeout(() => setExportIndicator(filePath, 'idle'), 5 * 60 * 1000);
+      }
+      exportIndicators.set(filePath, indicator);
+    }
+    const handle = exportHandles.get(filePath);
+    if (handle) paintExportHandle(handle);
+  }
+
   function updateDragProgress(transfers) {
     for (const transfer of transfers) {
       if (!dropUploads.has(transfer.id) || ['active', 'queued'].includes(transfer.status)) continue;
@@ -919,21 +962,35 @@
         ? `Uploaded ${transfer.serverPath}` : `${transfer.name}: ${transfer.error || 'Upload cancelled.'}`;
       window.serverFileHubUI.notify(message, transfer.status === 'completed' ? 'success' : 'warning');
     }
-    if (!nativeTransfers.length) return;
-    const jobs = transfers.filter(transfer => nativeTransfers.includes(transfer.id));
+    if (!nativeTransfers.size) return;
+    const jobs = transfers.filter(transfer => nativeTransfers.has(transfer.id));
+    for (const job of jobs) {
+      if (job.status === 'completed') setExportIndicator(job.serverPath, 'ready');
+      else if (job.status === 'failed') setExportIndicator(job.serverPath, 'failed');
+      else if (job.status === 'cancelled') setExportIndicator(job.serverPath, 'idle');
+      else {
+        const percent = job.totalBytes > 0
+          ? Math.min(99, Math.floor(job.transferredBytes * 100 / job.totalBytes)) : null;
+        setExportIndicator(job.serverPath, 'preparing', percent);
+      }
+    }
     const running = jobs.filter(job => ['queued', 'active'].includes(job.status));
     cancelDrag.hidden = !running.length;
     if (running.length) {
       const bytes = jobs.reduce((total, job) => total + job.transferredBytes, 0);
-      dragProgress.textContent = `Preparing for Windows • ${formatPreviewSize(bytes)}`;
+      const total = jobs.reduce((sum, job) => sum + job.totalBytes, 0);
+      const progress = jobs.every(job => job.totalBytes !== null) && total > 0
+        ? `${Math.min(99, Math.floor(bytes * 100 / total))}% • ${formatPreviewSize(bytes)} / ${formatPreviewSize(total)}`
+        : formatPreviewSize(bytes);
+      dragProgress.textContent = `Preparing for Windows • ${progress}`;
       return;
     }
     const failed = jobs.find(job => job.status !== 'completed');
-    const ready = jobs.length === nativeTransfers.length && !failed;
-    nativeTransfers = [];
+    const ready = jobs.length === nativeTransfers.size && !failed;
+    nativeTransfers.clear();
     dragProgress.hidden = true;
     browserHelp.hidden = false;
-    window.serverFileHubUI.notify(ready ? 'Ready. Drag the desktop icon again to Windows Explorer or Desktop.'
+    window.serverFileHubUI.notify(ready ? 'Ready. Drag the desktop icon to Windows Explorer or Desktop.'
       : failed?.error || 'Preparation cancelled.', ready ? 'success' : 'warning');
   }
 
@@ -942,13 +999,29 @@
       window.serverFileHubUI.notify(result.error, 'error');
       return;
     }
-    if (result.cancelled || result.started) return;
+    if (result.cancelled) return;
+    if (result.ready) {
+      for (const path of result.filePaths) setExportIndicator(path, 'ready');
+      return;
+    }
+    if (result.started) {
+      for (const path of result.filePaths) setExportIndicator(path, 'idle');
+      const handedOff = new Set(result.filePaths);
+      for (const [id, path] of nativeTransfers) {
+        if (handedOff.has(path)) nativeTransfers.delete(id);
+      }
+      return;
+    }
     if (channel === 'drag:drop') {
       for (const id of result.transferIds) dropUploads.add(id);
       const skipped = result.skipped ? ` ${result.skipped} skipped.` : '';
       window.serverFileHubUI.notify(`${result.transferIds.length} uploads added to Transfers.${skipped}`, 'info');
     } else {
-      nativeTransfers = result.transferIds;
+      result.transferIds.forEach((id, index) => {
+        const path = result.filePaths[index];
+        nativeTransfers.set(id, path);
+        setExportIndicator(path, 'preparing');
+      });
       dragProgress.textContent = 'Preparing for Windows…';
       dragProgress.hidden = false;
       browserHelp.hidden = true;
@@ -962,7 +1035,7 @@
   });
 
   cancelDrag.addEventListener('click', () => {
-    void Promise.all(nativeTransfers.map(id => window.serverFileHub.cancelTransfer(id)))
+    void Promise.all(Array.from(nativeTransfers.keys(), id => window.serverFileHub.cancelTransfer(id)))
       .catch(() => window.serverFileHubUI.notify('Could not cancel preparation.', 'error'));
   });
 
@@ -1256,7 +1329,7 @@
   function dropTarget(element, copy = false) {
     if (state.operationPending || state.modalOperation || state.preview || state.pendingPath) return null;
     const target = element?.closest('[data-drop-directory]');
-    if (!target || !browser.contains(target)) return null;
+    if (!target || (!browser.contains(target) && !target.closest('[aria-label="Breadcrumb"]'))) return null;
     const directory = target.dataset.dropDirectory;
     if (dragged) {
       if (target === browser || state.currentPath !== dragged.directory || !dragged.items
