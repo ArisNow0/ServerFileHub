@@ -20,8 +20,19 @@ if ! systemctl is-active --quiet "$service_name"; then
   "$node_path" "$server_dir/src/supervisor.js" --check-port
 fi
 
-temporary_unit="$(mktemp)"
-trap 'rm -f "$temporary_unit"' EXIT
+temporary_dir="$(mktemp -d)"
+temporary_unit="$temporary_dir/$service_name"
+trap 'rm -f -- "$temporary_unit"; rmdir -- "$temporary_dir"' EXIT
+
+# WorkingDirectory is a literal path. ExecStart uses systemd's argument parser.
+working_directory="${server_dir//%/%%}"
+quote_argument() {
+  local value="${1//%/%%}"
+  value="${value//\\/\\\\}"
+  value="${value//\"/\\\"}"
+  printf '"%s"' "$value"
+}
+
 cat > "$temporary_unit" <<EOF
 [Unit]
 Description=ServerFileHub server
@@ -31,8 +42,8 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=$service_user
-WorkingDirectory="$server_dir"
-ExecStart="$node_path" "$server_dir/src/supervisor.js"
+WorkingDirectory=$working_directory
+ExecStart=:$(quote_argument "$node_path") $(quote_argument "$server_dir/src/supervisor.js")
 Restart=always
 RestartSec=5
 KillMode=control-group
@@ -42,6 +53,7 @@ TimeoutStopSec=20
 WantedBy=multi-user.target
 EOF
 
+systemd-analyze verify "$temporary_unit"
 sudo install -m 0644 "$temporary_unit" "$service_path"
 sudo systemctl daemon-reload
 sudo systemctl enable "$service_name"

@@ -107,6 +107,10 @@ From the server directory, install and enable the systemd service:
 ```sh
 bash ./install-autostart.sh
 ```
+The installer checks the generated unit with `systemd-analyze verify` before installing it. If an earlier installer produced a bad unit file, replace `install-autostart.sh` with the updated script and run it again from the server directory. The installer replaces the unit, reloads systemd and restarts the service.
+
+To check the service status, run `systemctl status serverfilehub.service --no-pager`.
+
 The script uses `sudo` to register the service, but the server runs as the current user. It starts at boot and restarts after a server or supervisor exit. Use `journalctl -u serverfilehub.service -f` to follow service output. Remove it with:
 ```sh
 bash ./uninstall-autostart.sh
