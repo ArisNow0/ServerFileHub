@@ -592,9 +592,22 @@ function registerIpc(connectionStore, {
   handle('app:check-updates', () => checkForUpdates());
   handle('app:open-repository', () => require('electron').shell.openExternal(repository));
   handle('app:open-releases', () => require('electron').shell.openExternal(repository + '/releases'));
-  handle('console:open', () => {
+  handle('console:autostart', () => {
     requireActiveConnection();
-    consoles.open(appState.getSnapshot().serverInfo);
+    consoles.open(appState.getSnapshot().serverInfo, undefined, true);
+  });
+  handle('console:open', (event, directory) => {
+    if (directory === undefined) {
+      requireActiveConnection();
+      return consoles.open(appState.getSnapshot().serverInfo);
+    }
+    requireFilesPage(event);
+    const { serverInfo } = appState.getSnapshot();
+    directory = validateOperationPath(directory, true);
+    if (!serverInfo?.consoleDirectoryEnabled || (directory === '/' && serverInfo.locations)) {
+      invalidFileRequest('The console directory is unavailable.');
+    }
+    consoles.open(serverInfo, directory);
   });
 
   handle('app:remember-directory', (_event, enabled) => {

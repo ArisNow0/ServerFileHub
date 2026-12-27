@@ -447,9 +447,11 @@
     if (!routeHandlerRegistered) {
       document.addEventListener('click', async (event) => {
         if (!(event.target instanceof Element)) return;
-        if (event.target.closest('[data-action="console"]')) {
+        const consoleButton = event.target.closest('[data-action="console"], [data-action="autostart"]');
+        if (consoleButton) {
           try {
-            await window.serverFileHub.openConsole();
+            if (consoleButton.dataset.action === 'autostart') await window.serverFileHub.openAutostart();
+            else await window.serverFileHub.openConsole(consoleButton.dataset.directory);
           } catch (error) {
             notify(error.message.replace(/^.*Error: /, ''), 'error');
           }

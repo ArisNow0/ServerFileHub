@@ -194,15 +194,10 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
               <span data-design-text-token="label-lg">Console</span>
             </button>
 
-            <div class="my-gutter-xs border-t border-dark-outline-variant"></div>
-
-            <div class="flex items-center justify-between gap-gutter-sm px-gutter-md py-gutter-sm rounded-md text-dark-on-surface-variant opacity-75">
-              <span class="flex items-center gap-gutter-md">
-                <span class="material-symbols-outlined text-[18px]">deployed_code</span>
-                <span data-design-text-token="label-lg" class="font-label text-label-lg">Something else</span>
-              </span>
-              <span data-design-text-token="label-sm" class="px-gutter-sm py-0.5 rounded-sm bg-dark-surface-container text-dark-on-surface-variant font-label text-label-sm">Soon</span>
-            </div>
+            <button type="button" data-action="autostart" class="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-md text-dark-on-surface-variant font-label text-label-lg transition-colors duration-state-change hover:bg-dark-surface-container hover:text-dark-on-surface">
+              <span class="material-symbols-outlined text-[18px]">play_circle</span>
+              <span data-design-text-token="label-lg">Autostart</span>
+            </button>
           </nav>
         </div>
 

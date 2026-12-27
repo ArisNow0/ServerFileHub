@@ -11,6 +11,8 @@
     "dev": "node --watch src/server.js"
   },
   "dependencies": {
+    "@xterm/addon-serialize": "0.13.0",
+    "@xterm/headless": "5.5.0",
     "dotenv": "^17.0.0",
     "express": "^5.0.0",
     "formidable": "^3.5.4",

@@ -97,8 +97,11 @@ contextBridge.exposeInMainWorld('serverFileHub', {
   navigate(page) {
     return ipcRenderer.invoke('app:navigate', page);
   },
-  openConsole() {
-    return ipcRenderer.invoke('console:open');
+  openConsole(directory) {
+    return ipcRenderer.invoke('console:open', directory);
+  },
+  openAutostart() {
+    return ipcRenderer.invoke('console:autostart');
   },
   onAppStateChanged(callback) {
     if (typeof callback !== 'function') throw new TypeError('A state change callback is required.');

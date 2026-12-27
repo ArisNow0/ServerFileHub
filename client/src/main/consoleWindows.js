@@ -16,7 +16,7 @@ function createConsoleWindows(ipcMain, getConnection, getLanguage) {
     entry.socket?.terminate();
   }
 
-  function open(info) {
+  function open(info, directory, autostart = false) {
     const connection = getConnection();
     const url = new URL(connection.url);
     if (!info?.consoleEnabled || !['win32', 'linux'].includes(info.platform)) throw Object.assign(new Error(), {
@@ -39,27 +39,19 @@ function createConsoleWindows(ipcMain, getConnection, getLanguage) {
       }
     });
     const target = targetFor(connection, info.platform);
-    const entry = { window, contents: window.webContents, connection, info, target, socket: null };
+    const entry = { window, contents: window.webContents, connection, info, target, directory, socket: null };
     windows.set(window.webContents, entry);
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     window.webContents.on('will-navigate', event => event.preventDefault());
     window.webContents.on('will-redirect', event => event.preventDefault());
-    window.webContents.on('before-input-event', (event, input) => {
-      if (input.type !== 'keyDown' || !input.control || input.alt) return;
-      const key = input.key.toLowerCase();
-      if (input.shift && (key === 'c' || key === 'v')) {
-        event.preventDefault();
-        if (key === 'c') entry.contents.copy();
-        else entry.contents.paste();
-      }
-    });
+    window.webContents.setIgnoreMenuShortcuts(true);
     window.webContents.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => {
       if (mainFrame && !inPlace) entry.socket?.terminate();
     });
     window.webContents.once('destroyed', () => close(entry));
     window.webContents.once('render-process-gone', () => window.destroy());
     window.webContents.on('did-finish-load', () => send(entry, 'console:info', {
-      host: url.host, platform: info.platform, remembered: Boolean(credentials.load(target)),
+      host: url.host, platform: info.platform, remembered: Boolean(credentials.load(target)), autostart,
       language: getLanguage(), messages: catalogFor(getLanguage())
     }));
     window.loadFile(path.join(__dirname, '..', 'renderer', 'pages', 'console.html'))
@@ -87,18 +79,40 @@ function createConsoleWindows(ipcMain, getConnection, getLanguage) {
     });
     entry.socket = socket;
     entry.ready = false;
+    entry.managed = false;
+    entry.sessionId = null;
     entry.forgotten = false;
     status(entry, 'connecting', 'Connecting…');
     socket.once('open', () => {
-      socket.send(JSON.stringify({ type: 'login', ...loginData, cols, rows }));
+      socket.send(JSON.stringify({ type: 'login', ...loginData, cols, rows, sessions: true }));
     });
     socket.on('message', (buffer, binary) => {
-      if (binary) send(entry, 'console:output', buffer);
-      else if (!entry.ready && buffer.toString() === '{"type":"ready"}') {
-        entry.ready = true;
+      if (binary) return send(entry, 'console:output', buffer);
+      let message;
+      try {
+        message = JSON.parse(buffer.toString());
+      } catch {
+        return socket.terminate();
+      }
+      if (message?.type === 'ready' && !entry.ready && !entry.managed) {
+        entry.managed = message.sessions === true;
+        entry.ready = !entry.managed;
         const remembered = automatic || credentials.save(entry.target, loginData);
         loginData = null;
-        status(entry, 'ready', remembered ? 'Connected' : 'Connected · Login remembered until app exit');
+        send(entry, 'console:status', {
+          state: entry.managed ? 'authenticated' : 'ready',
+          text: remembered ? 'Connected' : 'Connected · Login remembered until app exit',
+          autostart: message.autostart === true
+        });
+      } else if (entry.managed) {
+        if (message?.type === 'attached') {
+          entry.sessionId = message.id;
+          entry.ready = true;
+        } else if (message?.type === 'ended') {
+          entry.sessionId = null;
+          entry.ready = false;
+        }
+        send(entry, 'console:session', message);
       }
     });
     socket.on('error', () => socket.terminate());
@@ -122,6 +136,38 @@ function createConsoleWindows(ipcMain, getConnection, getLanguage) {
     });
   }
   listen('login', login);
+  listen('autostart', (entry, data) => {
+    if (!entry.managed || entry.socket?.readyState !== WebSocket.OPEN || !data) return;
+    const { action, id, revision, name, commands, enabled, sessionId } = data;
+    if (!['save', 'delete', 'run', 'stop'].includes(action)) return;
+    const message = JSON.stringify({ type: 'autostart', action, id, revision, name, commands, enabled, sessionId });
+    if (Buffer.byteLength(message) <= 65536) entry.socket.send(message);
+    else send(entry, 'console:session', { type: 'autostart-error' });
+  });
+  listen('copy', (entry, text) => {
+    if (entry.ready && typeof text === 'string' && text) require('electron').clipboard.writeText(text);
+  });
+  listen('paste', entry => {
+    if (entry.ready) send(entry, 'console:paste', require('electron').clipboard.readText());
+  });
+  listen('session', (entry, data) => {
+    if (!entry.managed || entry.socket?.readyState !== WebSocket.OPEN) return;
+    const { type, id, cols, rows } = data || {};
+    if (!['create', 'attach'].includes(type) || !Number.isInteger(cols) || !Number.isInteger(rows)) return;
+    const message = { type, cols, rows };
+    if (type === 'attach') {
+      if (typeof id !== 'string' || id.length > 64) return;
+      message.id = id;
+    } else {
+      if (entry.directory !== undefined) message.directory = entry.directory;
+      if (entry.info.platform === 'linux') {
+        const login = credentials.load(entry.target);
+        if (!login) return entry.socket.close(1008);
+        message.userPassword = login.userPassword;
+      }
+    }
+    entry.socket.send(JSON.stringify(message));
+  });
   listen('forget', entry => {
     credentials.forget(entry.target);
     for (const other of windows.values()) {
@@ -137,7 +183,7 @@ function createConsoleWindows(ipcMain, getConnection, getLanguage) {
     }
   });
   listen('new', entry => {
-    if (windows.size < 4) open(entry.info);
+    if (windows.size < 4) open(entry.info, entry.directory);
     else status(entry, 'limit', 'Four windows are already open.');
   });
   listen('write', (entry, data) => {
@@ -154,7 +200,14 @@ function createConsoleWindows(ipcMain, getConnection, getLanguage) {
       entry.socket.send(JSON.stringify({ type: 'resize', cols: size.cols, rows: size.rows }));
     }
   });
-  listen('end', entry => entry.socket?.close(1000));
+  listen('end', entry => {
+    if (entry.managed && entry.sessionId && entry.socket?.readyState === WebSocket.OPEN) {
+      entry.socket.send(JSON.stringify({ type: 'end', id: entry.sessionId }));
+    } else {
+      entry.socket?.close(1000);
+    }
+  });
+  listen('disconnect', entry => entry.socket?.close(1000));
   return {
     open,
     closeAll() {

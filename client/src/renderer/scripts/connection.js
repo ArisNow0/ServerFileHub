@@ -32,6 +32,7 @@
         : serverUrl && button.querySelector('[data-saved-url]').textContent === serverUrl;
       const status = selected ? state : 'disconnected';
       button.disabled = state === 'connecting';
+      button.nextElementSibling.disabled = button.disabled;
       button.querySelector('[data-saved-status]').textContent = t(savedLabels[status]);
       button.querySelector('[data-saved-dot]').className = `w-2 h-2 rounded-full bg-${states[status].color}`;
     }
@@ -84,11 +85,12 @@
     savedList.replaceChildren();
     savedEmpty.hidden = connections.length > 0;
     for (const connection of connections) {
-      const button = savedTemplate.content.firstElementChild.cloneNode(true);
+      const row = savedTemplate.content.firstElementChild.cloneNode(true);
+      const button = row.querySelector('[data-action="connect-saved"]');
       button.querySelector('[data-saved-name]').textContent = connection.name;
       button.querySelector('[data-saved-url]').textContent = connection.url;
       button.dataset.connectionId = connection.id;
-      savedList.append(button);
+      savedList.append(row);
     }
     const state = window.serverFileHubUI.getState();
     updateSavedStatus(state.connectionStatus, state.serverUrl);
@@ -169,6 +171,23 @@
           name: new URL(url).host
         })
       });
+    } else if (action.dataset.action === 'delete-saved' && !action.disabled) {
+      const row = action.parentElement;
+      const button = row.querySelector('[data-connection-id]');
+      const id = button.dataset.connectionId;
+      const url = button.querySelector('[data-saved-url]').textContent;
+      if (!window.confirm(t('Delete {url} from saved servers and remove its saved API token?', { url }))) return;
+      action.disabled = button.disabled = true;
+      try {
+        await window.serverFileHub.deleteConnection(id);
+        if (selectedServerId === id) selectedServerId = null;
+        row.remove();
+        savedEmpty.hidden = savedList.childElementCount > 0;
+        window.serverFileHubUI.notify('Saved server deleted.', 'success');
+      } catch {
+        action.disabled = button.disabled = false;
+        window.serverFileHubUI.notify('Could not delete the saved server.', 'error');
+      }
     } else if (action.dataset.action === 'connect-saved' && !connectButton.disabled) {
       const id = action.dataset.connectionId;
       try {

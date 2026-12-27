@@ -8,20 +8,25 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; height: 100vh; display: flex; flex-direction: column; }
-header {
+header, #sessions {
   display: flex;
   align-items: center;
   gap: 14px;
   background: #191b22;
   border-bottom: 1px solid #424753;
   padding: 10px 16px;
+  flex-wrap: wrap;
 }
 
+#sessions { background: #151820; padding-block: 8px; }
+#session-list { flex: 1; min-width: 175px; max-width: 320px; }
+#end { color: #ffb4ab; margin-left: auto; }
+#status { min-width: 140px; }
 #host { overflow-wrap: anywhere; }
 #status { flex: 1; color: #b4c4de; font-size: 13px; }
 #status[data-state="ready"] { color: #64dba0; }
 #status[data-state="closed"] { color: #ffb4ab; }
-button, input {
+button, input, select {
   color: inherit;
   background: #232733;
   border: 1px solid #424753;
@@ -51,4 +56,28 @@ label { display: block; margin-bottom: 14px; color: #c2c6d6; }
 input { margin-top: 5px; display: block; width: 100%; background: #11131a; }
 form button { width: 100%; background: #4f8cff; color: #101728; font-weight: 600; }
 form button:hover { background: #afc6ff; }
-#terminal { min-width: 0; min-height: 0; overflow: hidden; }
+#terminal { min-width: 0; min-height: 0; overflow: auto; }
+#autostart { display: grid; grid-template-columns: minmax(160px, 25%) 1fr; gap: 16px; min-height: 0; }
+#autostart aside, #scripts { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+#scripts { overflow-y: auto; }
+#scripts button { text-align: left; overflow-wrap: anywhere; }
+#scripts button[aria-pressed="true"] { border-color: #649aff; background: #253655; }
+#scripts small { display: block; color: #b4c4de; }
+#scripts .running { color: #64dba0; }
+#script-editor {
+  align-self: stretch; width: 100%; min-height: 0; padding: 16px;
+  display: flex; flex-direction: column; overflow: auto;
+}
+#commands-label { flex: 1; display: flex; flex-direction: column; min-height: 130px; }
+#commands-label textarea {
+  flex: 1; resize: none; padding: 12px; margin-top: 5px; background: #11131a;
+  border: 1px solid #424753; border-radius: 6px; color: inherit; font: 15px/1.5 Consolas, monospace;
+}
+#enabled-label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+#enabled-label input { width: auto; margin: 0; accent-color: #649aff; }
+#script-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#script-actions button { width: auto; }
+#script-actions button:not([type="submit"]) { background: #232733; color: inherit; font-weight: normal; }
+#script-actions button:not([type="submit"]):hover { background: #32353c; }
+#delete-script, #stop-script { color: #ffb4ab !important; }
+#delete-script { margin-left: auto; }

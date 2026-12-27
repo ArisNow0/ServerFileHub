@@ -34,6 +34,8 @@
   };
   let renderVersion = 0;
   const browser = document.getElementById('file-browser');
+  const consoleButton = document.querySelector('[data-action="console"]:not([data-command])');
+  const contextConsole = document.querySelector('#context-menu [data-action="console"]');
   const dropHint = document.getElementById('drop-hint');
   const dragProgress = document.getElementById('drag-progress');
   const cancelDrag = document.getElementById('cancel-drag');
@@ -289,6 +291,13 @@
 
   function render() {
     exportHandles.clear();
+    if (!atLocations() && window.serverFileHubUI.getState().serverInfo?.consoleDirectoryEnabled) {
+      consoleButton.dataset.directory = state.currentPath;
+      consoleButton.title = t('Open console here') + ' — ' + state.currentPath;
+    } else {
+      delete consoleButton.dataset.directory;
+      consoleButton.removeAttribute('title');
+    }
     if (atLocations()) delete browser.dataset.dropDirectory;
     else browser.dataset.dropDirectory = state.currentPath;
     const filtered = visibleItems();
@@ -415,8 +424,6 @@
   function openContextMenu(event, element) {
     const menu = document.getElementById('context-menu');
     menu.style.left = `${Math.max(0, Math.min(event.clientX, window.innerWidth - 210))}px`;
-    menu.hidden = false;
-    menu.style.top = `${Math.max(0, Math.min(event.clientY, window.innerHeight - menu.offsetHeight - 8))}px`;
     if (!element) {
       state.selection.clear();
       state.anchorName = null;
@@ -426,6 +433,8 @@
       state.anchorName = element.dataset.name;
       updateSelectionView();
     }
+    menu.hidden = false;
+    menu.style.top = `${Math.max(0, Math.min(event.clientY, window.innerHeight - menu.offsetHeight - 8))}px`;
     void refreshClipboard();
   }
 
@@ -878,6 +887,12 @@
 
   function updateContextMenu() {
     const items = selectedItems();
+    const locations = atLocations();
+    const directory = items.length === 1 && items[0].type === 'directory'
+      ? itemPath(items[0]) : !items.length && !locations ? state.currentPath : null;
+    contextConsole.hidden = !directory || !window.serverFileHubUI.getState().serverInfo?.consoleDirectoryEnabled;
+    if (contextConsole.hidden) delete contextConsole.dataset.directory;
+    else contextConsole.dataset.directory = directory;
     const supported = items.length > 0 && items.every((item) => ['file', 'directory'].includes(item.type));
     const single = items.length === 1;
     const availability = {
@@ -893,6 +908,7 @@
       Delete: supported
     };
     for (const button of document.querySelectorAll('#context-menu [data-command]')) {
+      if (button !== contextConsole) button.hidden = locations && !['Open', 'Copy Path'].includes(button.dataset.command);
       const disabled = state.operationPending || availability[button.dataset.command] === false;
       button.disabled = disabled;
       button.setAttribute('aria-disabled', String(disabled));
@@ -1814,6 +1830,9 @@
         case 'select-file':
           selectFromElement(action, event);
           break;
+        case 'console':
+          closeContextMenu();
+          break;
         case 'context':
           closeContextMenu();
           void handleContextCommand(action.dataset.command);
@@ -1958,8 +1977,8 @@
 
   document.addEventListener('contextmenu', (event) => {
     if (!(event.target instanceof Element)) return;
-    if (atLocations()) return;
     const element = event.target.closest('[data-action="select-file"]');
+    if (atLocations() && !element) return;
     if (!element && !event.target.closest('#file-browser')) return;
     event.preventDefault();
     openContextMenu(event, element);

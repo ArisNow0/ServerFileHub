@@ -20,6 +20,7 @@ function createApp(config = null) {
   protectFile(resolvedConfig.envFile || path.join(__dirname, '..', '.env'));
   protectFile(resolvedConfig.tlsKeyFile);
   const locations = createLocations(resolvedConfig.rootDir, resolvedConfig.roots);
+  const consoleEnabled = Boolean(resolvedConfig.consolePassword) && ['linux', 'win32'].includes(process.platform);
   const getOverview = createServerOverview(resolvedConfig.rootDir, app);
   app.disable('x-powered-by');
   app.use(helmet());
@@ -36,7 +37,8 @@ function createApp(config = null) {
       architecture: process.arch,
       maxUploadSize: resolvedConfig.maxUploadSize,
       resumableTransfers: true,
-      consoleEnabled: Boolean(resolvedConfig.consolePassword) && ['linux', 'win32'].includes(process.platform),
+      consoleEnabled,
+      consoleDirectoryEnabled: consoleEnabled,
       consoleRemoteHttpEnabled: resolvedConfig.host === '0.0.0.0',
       uptime: process.uptime(),
       uptimeSeconds: process.uptime(),
@@ -69,8 +71,8 @@ if (require.main === module) {
     server.on('listening', () => {
       console.log(`ServerFileHub слушает ${config.host}:${config.port}`);
     });
-    server.on('error', () => {
-      console.error('Не удалось запустить HTTP-сервер.');
+    server.on('error', error => {
+      console.error(`Не удалось запустить HTTP-сервер на ${config.host}:${config.port} (${error.code}).`);
       process.exitCode = 1;
     });
 

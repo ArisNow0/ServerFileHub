@@ -12,11 +12,38 @@
   <header>
     <strong id="host">Console</strong>
     <span id="status" role="status"></span>
+    <button type="button" id="autostart-toggle" hidden>Autostart</button>
+    <button type="button" id="console-toggle" hidden>Console</button>
     <button type="button" id="new-window">+ New window</button>
     <button type="button" id="forget" hidden>Forget login</button>
-    <button type="button" id="end" hidden>Disconnect</button>
+    <button type="button" id="disconnect" hidden>Disconnect</button>
   </header>
+  <div id="sessions" hidden>
+    <select id="session-list" aria-label="Sessions"></select>
+    <button type="button" id="create">+ New session</button>
+    <button type="button" id="end" hidden>End session</button>
+  </div>
   <main>
+    <section id="autostart" hidden>
+      <aside>
+        <button type="button" id="new-script">+ New script</button>
+        <div id="scripts"></div>
+      </aside>
+      <form id="script-editor" autocomplete="off">
+        <label>Name<input name="name" maxlength="80" required></label>
+        <label id="commands-label"><span id="commands-title">Commands</span>
+          <textarea name="commands" maxlength="10000" spellcheck="false" required></textarea>
+        </label>
+        <label id="enabled-label"><input type="checkbox" name="enabled"> Run when ServerFileHub starts</label>
+        <div id="script-actions">
+          <button type="submit" id="save-script">Save</button>
+          <button type="button" id="run-script">Run</button>
+          <button type="button" id="stop-script">Stop</button>
+          <button type="button" id="open-script">Open console</button>
+          <button type="button" id="delete-script">Delete</button>
+        </div>
+      </form>
+    </section>
     <button type="button" id="reconnect" hidden>Reconnect</button>
     <form id="login" autocomplete="off" hidden>
       <h1 id="shell-name">Console</h1>
@@ -32,6 +59,7 @@
   <script src="../../../node_modules/@xterm/xterm/lib/xterm.js"></script>
   <script src="../../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
   <script src="../scripts/i18n.js"></script>
+  <script src="../scripts/autostart.js"></script>
   <script src="../scripts/console.js"></script>
 </body>
 </html>

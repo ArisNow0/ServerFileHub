@@ -52,7 +52,7 @@ The address and connection name are stored in an Electron settings file. The API
 
 If `safeStorage` is unavailable, saving is skipped. Connecting without saving remains available. Do not store tokens in the repository or send them through URLs.
 
-Deleting a saved connection removes its address and associated secret.
+Use the trash button next to a saved server and confirm to remove its address and saved API token. An active connection continues until you disconnect.
 
 **## Security**
 
@@ -127,13 +127,27 @@ If `ROOT_DIRS` is configured on the server, the top bar in Files displays drive 
 - After restarting, connect to the original server and open Transfers. For Interrupted entries, select Resume or Cancel. When resuming, the client verifies the source and partial copy. If the file has changed, start a new transfer after verification.
 - In Files, open Global Search. By default, the search covers the entire ROOT_DIR. You can specify a directory, part of a file name, extension, type, size range in bytes, and modification dates. Load More adds the next page. Sorting applies to loaded results. Open and the Actions menu navigate to the parent directory and use the standard Files commands.
 
-**## Console**
+## Autostart
+
+Open **Autostart** from the sidebar and sign in with your console credentials. Select **New script**, enter a name and PowerShell or Bash commands, then save. Each server can store up to 16 scripts. The startup checkbox is enabled by default for new scripts.
+
+Enabled scripts start once when ServerFileHub starts, even when the client is closed. Each script has its own named console session. Use **Run** to start a saved script immediately and **Open console** to join its session. The same session appears by name in the console list. Closing the window leaves it running.
+
+Edits apply on the next launch. **Stop** terminates the current session. Clear the startup checkbox and save to skip future automatic launches. Stop a running script before deleting it.
+
+## Console
 
 After connecting, select Console from the sidebar. On Linux, enter the username, its password, and the console password. On Windows, enter the console password. The client uses the API Token of the current connection.
 
+In Files, the sidebar Console button starts a session in the current folder. Right-click a folder or disk and select **Open console here** to start there without navigating into it. Right-click empty space in a folder to use the current folder. New sessions in that window start in the same folder.
+
 After the first successful login, the client encrypts the login credentials through Electron safeStorage and stores them in the Windows Credential Manager until the OS account is logged out. The entry is bound to the server address, platform, and current API Token. New windows and reconnections after restarting the application use this entry. If the storage is unavailable or the entry exceeds its size limit, the client remembers the login only until the application is closed. The Forget login button deletes the login credentials and closes all open consoles for this server. If the server rejects the saved password, the client displays the login form again.
 
-The New window button opens an independent terminal. Up to four simultaneous sessions per server are supported. Switching between Files, Transfers, and Server Overview preserves open windows. Disconnect closes the session, while disconnecting from the server closes all windows. Ctrl+Shift+C and Ctrl+Shift+V are used for copying and pasting. Ctrl+C is passed to the terminal.
+Opening Console or selecting New window creates a session. Use the session list to switch to any running session available to your account. New session starts another shell in the same window. Up to four shells can run on each server, including detached sessions. When all slots are in use, select an existing session.
+
+Closing a window or selecting Disconnect leaves the shell running. Reconnect returns to the last selected session if it is still running. The server restores the current screen, cursor position and recent scrollback. Windows connected to the same session share input, output and terminal size.
+
+Select End session or run `exit` to close the shell for all attached windows. Stopping the server ends its sessions. Ctrl+C copies selected text. With no selection, Ctrl+C interrupts the running command. Ctrl+V pastes text. Ctrl+Shift+C and Ctrl+Shift+V also work.
 
 **## Other Pages and Limitations**
 

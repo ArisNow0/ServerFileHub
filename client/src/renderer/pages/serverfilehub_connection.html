@@ -169,14 +169,19 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
             <div id="saved-servers-list" class="flex flex-col gap-gutter-sm"></div>
             <p id="saved-servers-empty" data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">No saved connections yet</p>
             <template id="saved-server-template">
-              <button type="button" data-action="connect-saved" class="p-gutter-md rounded-md bg-dark-surface-container border border-dark-outline-variant text-left flex flex-col gap-gutter-xs transition-colors duration-state-change hover:bg-dark-surface-container-high">
-                <div class="flex items-center justify-between">
-                  <span data-saved-name data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface"></span>
-                  <span data-saved-dot class="w-2 h-2 rounded-full bg-dark-outline"></span>
-                </div>
-                <span data-saved-url data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-on-surface-variant tabular-nums"></span>
-                <span data-saved-status role="status" class="font-body text-body-sm text-dark-on-surface-variant">Disconnected</span>
-              </button>
+              <div class="flex items-stretch gap-gutter-xs">
+                <button type="button" data-action="connect-saved" class="flex-1 min-w-0 p-gutter-md rounded-md bg-dark-surface-container border border-dark-outline-variant text-left flex flex-col gap-gutter-xs transition-colors duration-state-change hover:bg-dark-surface-container-high">
+                  <div class="flex items-center justify-between">
+                    <span data-saved-name data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface break-all"></span>
+                    <span data-saved-dot class="w-2 h-2 rounded-full bg-dark-outline"></span>
+                  </div>
+                  <span data-saved-url data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-on-surface-variant tabular-nums break-all"></span>
+                  <span data-saved-status role="status" class="font-body text-body-sm text-dark-on-surface-variant">Disconnected</span>
+                </button>
+                <button type="button" data-action="delete-saved" title="Delete saved server" aria-label="Delete saved server" class="px-gutter-sm rounded-md text-danger hover:bg-dark-surface-container-high">
+                  <span class="material-symbols-outlined" aria-hidden="true">delete</span>
+                </button>
+              </div>
             </template>
           </div>
         </div>

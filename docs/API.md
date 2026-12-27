@@ -50,7 +50,25 @@ Unknown routes return HTTP 404. Supported error codes: 400, 401, 403, 404, 409, 
 
 **### `GET /api/console` with WebSocket Upgrade**
 
-When the console is enabled, `GET /api/server/info` returns `consoleEnabled: true`. A Bearer token is required for WebSocket connections. WSS and local connections through loopback are supported. When the server is configured with `HOST=0.0.0.0`, remote WS connections over HTTP are also allowed and the response includes `consoleRemoteHttpEnabled: true`. The first message contains the `login` type, the console password, and the terminal dimensions `cols` and `rows`. Linux also requires `username` and `userPassword`. After successful authentication, the server sends `{"type":"ready"}`. Input and output are transmitted through binary frames. The terminal size can be changed using the message `{"type":"resize","cols":120,"rows":40}`. Closing the connection terminates the session.
+When the console is enabled, `GET /api/server/info` returns `consoleEnabled: true`. WebSocket connections require a Bearer token. Use WSS or a loopback connection. With `HOST=0.0.0.0`, the server also allows remote WS connections and reports `consoleRemoteHttpEnabled: true`.
+
+Send `{"type":"login","password":"…","cols":120,"rows":40,"sessions":true}` first. Linux also requires `username` and `userPassword`. The server verifies the Linux account over SSH before listing its sessions. A successful login returns `{"type":"ready","sessions":true}` followed by a `sessions` message. The list updates whenever a session starts, ends or changes its connection status. Each entry contains a UUID `id`, a display `number` and an `attached` flag.
+
+- Send `{"type":"create","cols":120,"rows":40}` to start a shell. Include `userPassword` on Linux. The server returns `limit` when all four slots are occupied.
+- When `consoleDirectoryEnabled` is true in the server info, include `directory` in the create message to select a starting folder. Use a Files path such as `/projects` or `/Data/projects` for a named location. The server returns `directory-error` if the path is unavailable, outside the configured locations or points to a file or symbolic link.
+- Send `{"type":"attach","id":"…","cols":120,"rows":40}` to switch to an existing session. The server returns `missing` if the session is unavailable.
+- Both operations return `{"type":"attached","id":"…","cols":120,"rows":40}` followed by one binary frame containing a snapshot of the current screen and recent scrollback. Reset the terminal to the reported dimensions before writing the snapshot. Later binary frames carry live output. Send input as binary frames. Send `{"type":"resize","cols":120,"rows":40}` to resize the shared terminal. All attached clients receive a `resized` message with the new dimensions.
+- Send `{"type":"end","id":"…"}` to terminate the current shell. All attached clients receive an `ended` message. Closing the WebSocket leaves the shell running until it exits, a client ends it or the server stops.
+
+For older clients, omitting `sessions` starts a dedicated shell on login. The server sends `{"type":"ready"}` and ends that shell when the connection closes.
+
+### Console autostart
+
+The authenticated `ready` message includes `autostart: true` for accounts allowed to manage scripts. The server sends an `autostarts` message with a `scripts` array on login and after changes. Each entry includes `id`, `revision`, `name`, `commands`, `enabled` and, while running, `sessionId`. Use the normal `attach` message with this session ID.
+
+- Create a script with `{"type":"autostart","action":"save","name":"Example","commands":"echo ready","enabled":true}`. Include the current `id` and `revision` for edits. Saving applies to the next launch.
+- Use `action: "run"` or `action: "delete"` with the current `id` and `revision`. Use `action: "stop"` with `id` and `sessionId` to end the running session.
+- Successful saves and deletions return `autostart-saved`. Invalid requests return `autostart-error`. The limit is 16 scripts of up to 10,000 characters each.
 
 **## File Routes**
 

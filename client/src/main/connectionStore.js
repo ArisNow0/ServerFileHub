@@ -5,6 +5,13 @@ const { randomUUID } = require('node:crypto');
 function createConnectionStore(userDataPath, safeStorage) {
   const filePath = path.join(userDataPath, 'connections.json');
   const secretsFilePath = path.join(userDataPath, 'connection-secrets.json');
+  let pendingWrite = Promise.resolve();
+
+  function serializeWrite(operation) {
+    const result = pendingWrite.then(operation);
+    pendingWrite = result.catch(() => {});
+    return result;
+  }
 
   async function readConnections() {
     try {
@@ -42,6 +49,13 @@ function createConnectionStore(userDataPath, safeStorage) {
       }
     }
 
+    async function writeSecrets(secrets) {
+      await fs.mkdir(userDataPath, { recursive: true });
+      const temporary = `${secretsFilePath}.tmp-${randomUUID()}`;
+      await fs.writeFile(temporary, JSON.stringify(secrets), { mode: 0o600 });
+      await fs.rename(temporary, secretsFilePath);
+    }
+
     async function saveSecret(id, token) {
       if (!safeStorage.isEncryptionAvailable()) {
         const error = new Error('Безопасное хранилище недоступно.');
@@ -51,8 +65,7 @@ function createConnectionStore(userDataPath, safeStorage) {
       const encrypted = safeStorage.encryptString(token);
       const secrets = await readSecrets();
       secrets[id] = encrypted.toString('base64');
-      await fs.mkdir(userDataPath, { recursive: true });
-      await fs.writeFile(secretsFilePath, JSON.stringify(secrets), { mode: 0o600 });
+      await writeSecrets(secrets);
     }
 
     async function loadSecret(id) {
@@ -93,11 +106,19 @@ function createConnectionStore(userDataPath, safeStorage) {
     async function deleteConnection(id) {
       if (typeof id !== 'string') throw new Error('Некорректный идентификатор подключения.');
       const connections = await readConnections();
-      await writeConnections(connections.filter((item) => item.id !== id));
       const secrets = await readSecrets();
+      const previousSecret = secrets[id];
       delete secrets[id];
-      await fs.mkdir(userDataPath, { recursive: true });
-      await fs.writeFile(secretsFilePath, JSON.stringify(secrets), { mode: 0o600 });
+      await writeSecrets(secrets);
+      try {
+        await writeConnections(connections.filter((item) => item.id !== id));
+      } catch (error) {
+        if (previousSecret !== undefined) {
+          secrets[id] = previousSecret;
+          await writeSecrets(secrets);
+        }
+        throw error;
+      }
     }
 
     async function connectSaved(id) {
@@ -113,7 +134,12 @@ function createConnectionStore(userDataPath, safeStorage) {
       return { ...connection, token };
     }
 
-    return { getSavedConnections, saveConnection, deleteConnection, connectSaved };
+    return {
+      getSavedConnections,
+      saveConnection: config => serializeWrite(() => saveConnection(config)),
+      deleteConnection: id => serializeWrite(() => deleteConnection(id)),
+      connectSaved
+    };
   }
 
   module.exports = { createConnectionStore };

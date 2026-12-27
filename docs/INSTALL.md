@@ -87,6 +87,30 @@ npm start
 
 Run `npm run dev` instead of `npm start` when you want automatic restarts.
 
+### Automatic startup and recovery
+The supervisor restarts the server process five seconds after it exits. The Windows scheduled task and Linux systemd service also restart the supervisor if it exits unexpectedly.
+
+Stop any manually started ServerFileHub process before installing autostart. The installer checks the configuration, dependencies and listening address. If the port is already in use, stop the other process or change `PORT` in `.env`.
+
+#### Windows
+From the server directory, install the current user's logon task:
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-autostart.ps1
+```
+The task starts the server immediately and at each sign-in for this Windows user. The server runs under that user's permissions and stays up while the user session is active. Logs are written to `%LOCALAPPDATA%\ServerFileHub\server.log`.
+To remove the task and stop its server process:
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\uninstall-autostart.ps1
+```
+#### Linux
+From the server directory, install and enable the systemd service:
+```sh
+bash ./install-autostart.sh
+```
+The script uses `sudo` to register the service, but the server runs as the current user. It starts at boot and restarts after a server or supervisor exit. Use `journalctl -u serverfilehub.service -f` to follow service output. Remove it with:
+```sh
+bash ./uninstall-autostart.sh
+```
 ### Install the complete development workspace with pnpm (optional)
 
 The repository's complete development workspace uses pnpm 11.25.0. To install dependencies for the workspace, including the Electron client, run this from the repository root:
@@ -152,3 +176,9 @@ Leave `CONSOLE_PASSWORD` empty to disable the console. To enable it, set a separ
 - **Windows** uses Windows PowerShell and ConPTY. The terminal starts in `ROOT_DIR` with the permissions of the account running ServerFileHub. Run the service under a dedicated account with only the permissions it needs.
 
 The console can access every resource available to the operating system account, including paths outside `ROOT_DIR`. The file API's directory restrictions apply only to file operations.
+
+## Autostart scripts
+
+The server loads enabled scripts when it starts listening. Each runs in a separate terminal in `ROOT_DIR`, under the account running ServerFileHub. The server stores the scripts in `.server-file-hub-sessions/autostart.json` next to `.env`. Keep this file with the server configuration when upgrading. The scripts are plain text.
+
+Windows uses PowerShell. Linux uses Bash and requires a non-root service account, a working `node-pty` installation and the same account for the console SSH login. If dependencies were installed with `--ignore-scripts`, install the native build tools and run `npm rebuild node-pty` in the server directory on Linux.

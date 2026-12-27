@@ -91,12 +91,21 @@ function buildServer(server) {
   lock.version = lock.packages[''].version = server.version;
   const stage = fs.mkdtempSync(path.join(releases, 'server-'));
   try {
-    const files = ['src', '.env.example', 'package.json', 'package-lock.json', 'INSTALL.md'];
+    const files = [
+      'src', '.env.example', 'package.json', 'package-lock.json', 'INSTALL.md',
+      'install-autostart.ps1', 'uninstall-autostart.ps1', 'run-autostart.ps1',
+      'install-autostart.sh', 'uninstall-autostart.sh'
+    ];
     fs.cpSync(path.join(folder, 'src'), path.join(stage, 'src'), {
       recursive: true,
       filter: file => fs.lstatSync(file).isDirectory() || file.endsWith('.js')
     });
-    fs.copyFileSync(path.join(folder, '.env.example'), path.join(stage, '.env.example'));
+    for (const file of [
+      '.env.example', 'install-autostart.ps1', 'uninstall-autostart.ps1', 'run-autostart.ps1',
+      'install-autostart.sh', 'uninstall-autostart.sh'
+    ]) {
+      fs.copyFileSync(path.join(folder, file), path.join(stage, file));
+    }
     fs.copyFileSync(path.join(root, 'docs/INSTALL.md'), path.join(stage, 'INSTALL.md'));
     writeJson(path.join(stage, 'package.json'), { ...server.pkg, version: server.version });
     writeJson(path.join(stage, 'package-lock.json'), lock);

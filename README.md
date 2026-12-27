@@ -20,6 +20,7 @@ ServerFileHub consists of an HTTP server built with Node.js and a desktop client
 - Global search with filters for file name, type, size, and modification time.
 - Monitor server CPU, memory, disk, and network usage.
 - Interactive terminal: PowerShell with ConPTY on Windows or an SSH console on Linux.
+- [Autostart](#autostart) runs saved scripts in separate console sessions when the server starts.
 - Interface available in English, Russian, German, Polish, Ukrainian, and Chinese.
 
 ## Project Structure
@@ -149,6 +150,38 @@ pnpm dev:client
 In the connection form, enter the server address, port `3000`, and the same token configured in `API_TOKEN`.
 
 For a local connection, use `127.0.0.1`. For a remote server, enter its accessible IP address or hostname and use HTTPS when connecting over an untrusted network.
+
+## Autostart
+
+ServerFileHub can start at Windows sign-in or Linux boot. Once the server starts, it runs each enabled script once in its own named console session, even when the desktop client is closed. Each server can store up to 16 scripts.
+
+### Create and run a script
+
+1. Set a separate `CONSOLE_PASSWORD` of at least 12 characters in `server/.env` and restart the server.
+2. Connect in the desktop client, open **Autostart** in the sidebar and sign in with your console credentials.
+3. Select **New script**, enter a name and add PowerShell commands on Windows or Bash commands on Linux. For a quick test, name the script **Startup check** and enter `echo "Server started"`.
+4. Leave **Run when ServerFileHub starts** checked and select **Save**. The script will run at the next server start. Select **Run** to try it immediately.
+5. Select **Open console** or choose **Startup check** from the console session list to see the output and enter more commands. Closing the window leaves the session running.
+
+Scripts start in `ROOT_DIR` under the server account. Edits apply on the next run. **Stop** ends the current session. To skip future automatic runs, clear the startup checkbox and save.
+
+### Start the server automatically
+
+Stop the manually started server first so the port is free. From the `server/` directory, run the installer for your platform.
+
+**Windows PowerShell** starts the server at sign-in for the current user.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-autostart.ps1
+```
+
+**Linux** starts the server at boot through systemd.
+
+```sh
+bash ./install-autostart.sh
+```
+
+Linux scripts require `node-pty` and a non-root service account. Sign in to the console over SSH as that same user. See the [installation guide](docs/INSTALL.md#autostart-scripts) for setup details and [automatic startup and recovery](docs/INSTALL.md#automatic-startup-and-recovery) for logs and removal.
 
 ## Windows PowerShell: npm Execution Policy Error
 
