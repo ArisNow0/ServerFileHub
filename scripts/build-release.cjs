@@ -63,18 +63,61 @@ function packClient(folder, destination) {
   });
 }
 
+function packLinuxClient(folder, destination, tar) {
+  const executable = 'serverfilehub';
+  const prefix = path.basename(destination, '.tar.gz.tmp');
+  const binary = path.join(folder, executable);
+  const fd = fs.openSync(binary, 'r');
+  try {
+    const header = Buffer.alloc(20);
+    fs.readSync(fd, header, 0, header.length, 0);
+    if (header.toString('hex', 0, 5) !== '7f454c4602' || header.readUInt16LE(18) !== 62) {
+      throw new Error('Expected a Linux x64 executable.');
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+
+  // Windows does not preserve the executable bits of Electron's Linux binaries.
+  const executables = new Set([executable, 'chrome-sandbox', 'chrome_crashpad_handler']);
+  tar.create({
+    cwd: folder, file: destination, prefix, gzip: true, portable: true, strict: true, sync: true,
+    onWriteEntry(entry) {
+      if (executables.has(entry.path)) entry.stat.mode |= 0o111;
+    }
+  }, fs.readdirSync(folder));
+  const required = new Set([...executables, 'resources/app.asar']);
+  tar.list({
+    file: destination, sync: true, strict: true,
+    onReadEntry(entry) {
+      if (!entry.path.startsWith(prefix + '/')) return;
+      const name = entry.path.slice(prefix.length + 1);
+      if (entry.size && (!executables.has(name) || (entry.mode & 0o111))) required.delete(name);
+    }
+  });
+  if (required.size) throw new Error('Missing or non-executable Linux archive entries: ' + [...required].join(', '));
+}
+
 function buildClient(client) {
   const folder = path.join(root, 'client');
   const builder = path.join(folder, 'node_modules/electron-builder/cli.js');
-  if (!fs.existsSync(builder)) throw new Error('Missing electron-builder. Run npm.cmd --prefix client install first.');
+  if (!fs.existsSync(builder)) throw new Error('Missing electron-builder. Run pnpm install --frozen-lockfile first.');
+  const tar = require('tar');
   const previous = client.pkg.version;
   if (previous !== client.version) writeJson(client.manifest, { ...client.pkg, version: client.version });
   try {
-    execFileSync('cmd.exe', ['/d', '/c', 'npm.cmd run build'], {
-      cwd: folder, stdio: 'inherit'
+    for (const script of ['build', 'build:linux']) {
+      execFileSync('cmd.exe', ['/d', '/c', 'npm.cmd run ' + script], {
+        cwd: folder, stdio: 'inherit'
+      });
+    }
+    const name = `ServerFileHub-client-${client.version}`;
+    archive(client, `${name}-win-x64.zip`, destination => {
+      packClient(path.join(folder, 'dist/win-unpacked'), destination);
     });
-    const built = path.join(folder, 'dist/win-unpacked');
-    archive(client, `ServerFileHub-client-${client.version}-win-x64.zip`, destination => packClient(built, destination));
+    archive(client, `${name}-linux-x64.tar.gz`, destination => {
+      packLinuxClient(path.join(folder, 'dist/linux-unpacked'), destination, tar);
+    });
   } catch (error) {
     if (previous !== client.version) writeJson(client.manifest, client.pkg);
     throw error;

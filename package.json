@@ -2,10 +2,13 @@
   "name": "server-file-hub",
   "version": "0.1.0",
   "private": true,
-  "description": "Windows desktop file manager for Linux and Windows servers",
+  "description": "Desktop file manager for Linux and Windows servers",
   "packageManager": "pnpm@11.25.0",
   "engines": {
     "node": ">=24 <25"
+  },
+  "devDependencies": {
+    "tar": "7.5.24"
   },
   "scripts": {
     "dev": "node --watch server/src/server.js",

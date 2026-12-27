@@ -3,7 +3,9 @@ const { version } = require('../../package.json');
 const repository = 'https://github.com/ArisNow0/ServerFileHub';
 const api = 'https://api.github.com/repos/ArisNow0/ServerFileHub/releases';
 const clientTag = /^client-v(\d+\.\d+\.\d+)$/;
-const clientArchive = /^ServerFileHub-client-(\d+\.\d+\.\d+)-win-x64\.zip$/;
+const clientArchive = process.platform === 'linux'
+  ? /^ServerFileHub-client-(\d+\.\d+\.\d+)-linux-x64\.tar\.gz$/
+  : /^ServerFileHub-client-(\d+\.\d+\.\d+)-win-x64\.zip$/;
 
 function compareVersions(left, right) {
   const a = left.split('.').map(Number);

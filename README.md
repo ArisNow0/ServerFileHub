@@ -28,13 +28,13 @@ ServerFileHub consists of an HTTP server built with Node.js and a desktop client
 | Component | Technologies | Purpose |
 |---|---|---|
 | `server/` | Node.js 24, Express 5 | HTTP API, file operations, and terminal sessions |
-| `client/` | Electron 39, HTML, CSS, JavaScript | Desktop application for Windows |
+| `client/` | Electron 39, HTML, CSS, JavaScript | Desktop application for Windows and Linux |
 | `docs/` | Markdown | Installation, client, API, and development documentation |
 | `scripts/` | Node.js | ZIP and TAR.GZ release packaging |
 
 ## Requirements
 
-- **Desktop client:** Windows.
+- **Desktop client:** Windows or Linux on x64.
 - **Server:** Node.js `24 LTS` on Linux or Windows.
 - **Server dependencies:** npm (included with Node.js). pnpm `11.25.0` is used for the complete development workspace.
 - The server account must have sufficient permissions to access the directories you want to manage.
@@ -213,6 +213,7 @@ This workaround does not require changing your PowerShell execution policy.
 Prebuilt packages are published on [GitHub Releases](https://github.com/ArisNow0/ServerFileHub/releases).
 
 - **Windows client:** Extract the entire ZIP archive and run `ServerFileHub.exe`.
+- **Linux client:** Extract the client TAR.GZ archive and run `./serverfilehub` from the extracted folder.
 - **Server:** Extract the TAR.GZ archive into a separate directory, open a terminal in the extracted server directory, and follow the [installation guide](docs/INSTALL.md).
 
 Do not run the extracted client from a temporary directory or directly from an archive without extracting all package files.
@@ -247,14 +248,19 @@ Start the client from the project root after installing the complete workspace:
 pnpm dev:client
 ```
 
-Build a Windows release from the project root:
+Build both x64 clients and the server from the project root on Windows after installing workspace dependencies:
 
 ```powershell
-# build.bat <client-version> <server-version>
-.\build.bat 1.2.0 2.0.1
+.\build.bat 1.3.0 2.1.0
 ```
 
-The arguments specify the client and server versions, respectively. The generated archives are placed in the `Releases` directory.
+The first version applies to both clients. The second applies to the server. This example creates three archives:
+
+- `Releases/client/v1.3.0/ServerFileHub-client-1.3.0-win-x64.zip`
+- `Releases/client/v1.3.0/ServerFileHub-client-1.3.0-linux-x64.tar.gz`
+- `Releases/server/v2.1.0/ServerFileHub-server-2.1.0.tar.gz`
+
+Use `-` in place of either version to skip that component. Run `build.bat` without arguments to choose versions interactively.
 
 Additional commands and verification procedures are described in the [development guide](docs/DEVELOPMENT.md).
 
